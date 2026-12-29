@@ -384,6 +384,136 @@ const STANDARD_TEMPLATES: PdpTemplate[] = [
       };
     },
   },
+  {
+    id: "pdp-std-kali-bagi-persen",
+    label: "Trik Distributif Persen (a%×b ± c%×d)",
+    generate: () => {
+      const base = pick([40, 60, 80, 120, 150, 200]);
+      const isPlus = Math.random() < 0.5;
+      const [p1, p2] = isPlus
+        ? pick([[35, 15], [42, 8], [28, 22], [17, 33], [45, 30], [23, 27]])
+        : pick([[65, 15], [72, 22], [85, 35], [60, 35], [78, 28], [90, 40]]);
+      const netPct = isPlus ? p1 + p2 : p1 - p2;
+      const ans = Math.round((base * netPct) / 100);
+      const op = isPlus ? "+" : "-";
+      const { options, correctKey } = buildFourOptions(`$${ans}$`, [
+        `$${ans + 5}$`,
+        `$${Math.max(1, ans - 5)}$`,
+        `$${ans + 10}$`,
+        `$${Math.max(1, ans - 10)}$`,
+      ]);
+      return {
+        templateId: "pdp-std-kali-bagi-persen",
+        topicLabel: "Hitung Cepat · Distributif Persen",
+        prompt: `Hasil dari $${p1}\\% \\times ${base} ${op} ${p2}\\% \\times ${base} = \\dots$`,
+        options,
+        correctKey,
+        explanation: `Gunakan sifat distributif: $(${p1}\\% ${op} ${p2}\\%) \\times ${base} = ${netPct}\\% \\times ${base} = ${ans}$.`,
+      };
+    },
+  },
+  {
+    id: "pdp-std-pecahan-senilai-x",
+    label: "Proporsi Pecahan & Persen Cepat",
+    generate: () => {
+      const [a, b] = pick([[2, 3], [3, 4], [3, 5], [4, 5], [5, 6], [5, 8], [3, 8]]);
+      const k = randInt(4, 12);
+      const d = b * k;
+      const x = a * k;
+      const { options, correctKey } = buildFourOptions(`$${x}$`, [
+        `$${x + a}$`,
+        `$${Math.max(1, x - a)}$`,
+        `$${x + k}$`,
+        `$${x + 2 * a}$`,
+      ]);
+      return {
+        templateId: "pdp-std-pecahan-senilai-x",
+        topicLabel: "Hitung Cepat · Proporsi Pecahan",
+        prompt: `Jika $\\frac{${a}}{${b}} = \\frac{x}{${d}}$, maka nilai $x = \\dots$`,
+        options,
+        correctKey,
+        explanation: `Karena penyebut dikali ${k} (${b} × ${k} = ${d}), maka pembilang juga dikali ${k}: $x = ${a} \\times ${k} = ${x}$.`,
+      };
+    },
+  },
+  {
+    id: "pdp-std-akar-kuadrat",
+    label: "Akar & Kuadrat Cepat (Trik Satuan 5)",
+    generate: () => {
+      const c = pick([
+        { prompt: "$\\sqrt{1225} + \\sqrt{625} = \\dots$", ans: 60, exp: "$\\sqrt{1225} = 35$ dan $\\sqrt{625} = 25$ → $35 + 25 = 60$." },
+        { prompt: "$\\sqrt{2025} - \\sqrt{225} = \\dots$", ans: 30, exp: "$\\sqrt{2025} = 45$ dan $\\sqrt{225} = 15$ → $45 - 15 = 30$." },
+        { prompt: "$35^2 - 25^2 = \\dots$", ans: 600, exp: "Gunakan $a^2 - b^2 = (35+25)(35-25) = 60 \\times 10 = 600$." },
+        { prompt: "$45^2 - 35^2 = \\dots$", ans: 800, exp: "Gunakan $a^2 - b^2 = (45+35)(45-35) = 80 \\times 10 = 800$." },
+        { prompt: "$\\sqrt{3025} - \\sqrt{1225} = \\dots$", ans: 20, exp: "$\\sqrt{3025} = 55$ dan $\\sqrt{1225} = 35$ → $55 - 35 = 20$." },
+        { prompt: "$\\sqrt{4225} + \\sqrt{225} = \\dots$", ans: 80, exp: "$\\sqrt{4225} = 65$ dan $\\sqrt{225} = 15$ → $65 + 15 = 80$." },
+        { prompt: "$25^2 - 15^2 = \\dots$", ans: 400, exp: "Gunakan $a^2 - b^2 = (25+15)(25-15) = 40 \\times 10 = 400$." },
+      ]);
+      const step = c.ans >= 100 ? 100 : 10;
+      const { options, correctKey } = buildFourOptions(`$${c.ans}$`, [
+        `$${c.ans + step}$`,
+        `$${Math.max(step, c.ans - step)}$`,
+        `$${c.ans + step * 2}$`,
+        `$${Math.max(step, c.ans - step * 2)}$`,
+      ]);
+      return {
+        templateId: "pdp-std-akar-kuadrat",
+        topicLabel: "Hitung Cepat · Akar & Kuadrat",
+        prompt: `Hasil dari ${c.prompt}`,
+        options,
+        correctKey,
+        explanation: c.exp,
+      };
+    },
+  },
+  {
+    id: "pdp-std-urutan-pecahan",
+    label: "Urutan Pecahan, Desimal & Persen",
+    generate: () => {
+      const bank = [
+        [
+          { label: "$\\frac{5}{8}$", val: 0.625 },
+          { label: "$60\\%$", val: 0.6 },
+          { label: "$0,65$", val: 0.65 },
+          { label: "$\\frac{11}{20}$", val: 0.55 },
+        ],
+        [
+          { label: "$\\frac{3}{8}$", val: 0.375 },
+          { label: "$35\\%$", val: 0.35 },
+          { label: "$0,42$", val: 0.42 },
+          { label: "$\\frac{2}{5}$", val: 0.4 },
+        ],
+        [
+          { label: "$\\frac{7}{10}$", val: 0.7 },
+          { label: "$74\\%$", val: 0.74 },
+          { label: "$0,68$", val: 0.68 },
+          { label: "$\\frac{3}{4}$", val: 0.75 },
+        ],
+        [
+          { label: "$0,84$", val: 0.84 },
+          { label: "$\\frac{4}{5}$", val: 0.8 },
+          { label: "$86\\%$", val: 0.86 },
+          { label: "$\\frac{7}{8}$", val: 0.875 },
+        ],
+      ];
+      const group = pick(bank);
+      const askMax = Math.random() < 0.5;
+      const sorted = [...group].sort((a, b) => (askMax ? b.val - a.val : a.val - b.val));
+      const target = sorted[0];
+      const { options, correctKey } = buildFourOptions(
+        target.label,
+        sorted.slice(1).map((x) => x.label)
+      );
+      return {
+        templateId: "pdp-std-urutan-pecahan",
+        topicLabel: "Hitung Cepat · Banding Pecahan",
+        prompt: `Di antara bilangan berikut, manakah yang nilainya paling ${askMax ? "besar" : "kecil"}?`,
+        options,
+        correctKey,
+        explanation: `Ubah ke desimal: ${group.map((g) => `${g.label} = ${String(g.val).replace(".", ",")}`).join(", ")}. Yang paling ${askMax ? "besar" : "kecil"} adalah ${target.label}.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -651,6 +781,102 @@ const HOTS_TEMPLATES: PdpTemplate[] = [
         },
       ];
       return pick(variants)();
+    },
+  },
+  {
+    id: "pdp-hots-teleskopik",
+    label: "Deret Pecahan Teleskopik Saling Coret",
+    generate: () => {
+      const n = pick([8, 10, 12, 15, 20, 25]);
+      if (Math.random() < 0.5) {
+        const ans = normFrac(1, n);
+        const { options, correctKey } = buildDistinctFracOptions(
+          ans,
+          [normFrac(1, n - 1), normFrac(1, n + 1), normFrac(2, n), normFrac(n - 1, n)],
+          false
+        );
+        return {
+          templateId: "pdp-hots-teleskopik",
+          topicLabel: "Hitung Cepat · Teleskopik HOTS",
+          prompt: `Hasil dari $\\left(1 - \\frac{1}{2}\\right)\\left(1 - \\frac{1}{3}\\right)\\left(1 - \\frac{1}{4}\\right)\\cdots\\left(1 - \\frac{1}{${n}}\\right) = \\dots$`,
+          options,
+          correctKey,
+          explanation: `Ubah menjadi perkalian berantai: $\\frac{1}{2} \\times \\frac{2}{3} \\times \\frac{3}{4} \\times \\cdots \\times \\frac{${n - 1}}{${n}}$. Pembilang dan penyebut saling mencoret sehingga tersisa $\\frac{1}{${n}}$.`,
+        };
+      }
+      const ans = normFrac(n - 1, n);
+      const { options, correctKey } = buildDistinctFracOptions(
+        ans,
+        [normFrac(1, n), normFrac(n - 2, n), normFrac(n, n + 1), normFrac(n - 1, n + 1)],
+        false
+      );
+      return {
+        templateId: "pdp-hots-teleskopik",
+        topicLabel: "Hitung Cepat · Teleskopik HOTS",
+        prompt: `Hasil dari $\\frac{1}{1 \\times 2} + \\frac{1}{2 \\times 3} + \\frac{1}{3 \\times 4} + \\cdots + \\frac{1}{${n - 1} \\times ${n}} = \\dots$`,
+        options,
+        correctKey,
+        explanation: `Gunakan identitas $\\frac{1}{k(k+1)} = \\frac{1}{k} - \\frac{1}{k+1}$. Seluruh suku tengah saling menghilangkan sehingga tersisa $1 - \\frac{1}{${n}} = \\frac{${n - 1}}{${n}}$.`,
+      };
+    },
+  },
+  {
+    id: "pdp-hots-akar-nested",
+    label: "Selisih Kuadrat & Akar Desimal",
+    generate: () => {
+      const c = pick([
+        { a: "12,5", b: "7,5", op: "-", ans: 20, exp: "Gunakan $\\frac{a^2 - b^2}{a - b} = a + b = 12,5 + 7,5 = 20$." },
+        { a: "16,4", b: "3,6", op: "-", ans: 20, exp: "Gunakan $\\frac{a^2 - b^2}{a - b} = a + b = 16,4 + 3,6 = 20$." },
+        { a: "18,5", b: "6,5", op: "+", ans: 12, exp: "Gunakan $\\frac{a^2 - b^2}{a + b} = a - b = 18,5 - 6,5 = 12$." },
+        { a: "23,7", b: "11,7", op: "+", ans: 12, exp: "Gunakan $\\frac{a^2 - b^2}{a + b} = a - b = 23,7 - 11,7 = 12$." },
+        { a: "14,2", b: "5,8", op: "-", ans: 20, exp: "Gunakan $\\frac{a^2 - b^2}{a - b} = a + b = 14,2 + 5,8 = 20$." },
+        { a: "27,3", b: "12,3", op: "+", ans: 15, exp: "Gunakan $\\frac{a^2 - b^2}{a + b} = a - b = 27,3 - 12,3 = 15$." },
+        { a: "15,5", b: "9,5", op: "-", ans: 25, exp: "Gunakan $\\frac{a^2 - b^2}{a - b} = a + b = 15,5 + 9,5 = 25$." },
+      ]);
+      const { options, correctKey } = buildFourOptions(`$${c.ans}$`, [
+        `$${c.ans + 2}$`,
+        `$${c.ans - 2}$`,
+        `$${c.ans + 5}$`,
+        `$${c.ans - 5}$`,
+      ]);
+      return {
+        templateId: "pdp-hots-akar-nested",
+        topicLabel: "Hitung Cepat · Aljabar Desimal HOTS",
+        prompt: `Hasil dari $\\frac{(${c.a})^2 - (${c.b})^2}{${c.a} ${c.op} ${c.b}} = \\dots$`,
+        options,
+        correctKey,
+        explanation: c.exp,
+      };
+    },
+  },
+  {
+    id: "pdp-hots-spldv-cepat",
+    label: "SPLDV Simetris Cepat (ax+by=m, bx+ay=n)",
+    generate: () => {
+      const [a, b] = pick([[3, 2], [4, 3], [5, 2], [5, 3], [6, 5]]);
+      const x = randInt(4, 12);
+      const y = randInt(2, x - 1);
+      const m = a * x + b * y;
+      const n = b * x + a * y;
+      const askSum = Math.random() < 0.5;
+      const ans = askSum ? x + y : x - y;
+      const expr = askSum ? "x + y" : "x - y";
+      const { options, correctKey } = buildFourOptions(`$${ans}$`, [
+        `$${ans + 1}$`,
+        `$${Math.max(1, ans - 1)}$`,
+        `$${ans + 2}$`,
+        `$${ans + 3}$`,
+      ]);
+      return {
+        templateId: "pdp-hots-spldv-cepat",
+        topicLabel: "Hitung Cepat · SPLDV Simetris",
+        prompt: `Jika $${a}x + ${b}y = ${m}$ dan $${b}x + ${a}y = ${n}$, berapakah nilai $${expr}$?`,
+        options,
+        correctKey,
+        explanation: askSum
+          ? `Jumlahkan kedua persamaan: $${a + b}(x + y) = ${m + n} \\implies x + y = ${ans}$.`
+          : `Kurangkan kedua persamaan: $${a - b}(x - y) = ${m - n} \\implies x - y = ${ans}$.`,
+      };
     },
   },
 ];

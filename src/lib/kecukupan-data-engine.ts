@@ -261,6 +261,170 @@ const STANDARD_TEMPLATES: KdTemplate[] = [
       };
     },
   },
+  {
+    id: "kd-std-perbandingan-rasio",
+    label: "Kecukupan Data: Rasio & Jumlah/Selisih",
+    generate: () => {
+      const [a, b] = pick([[2, 3], [3, 4], [3, 5], [4, 5]]);
+      const k = randInt(4, 12);
+      const valA = a * k;
+      const valB = b * k;
+      const mode = pick(["BOTH", "S1", "S2"] as const);
+      if (mode === "BOTH") {
+        const { options, correctKey } = buildDsOptions("BOTH");
+        return {
+          templateId: "kd-std-perbandingan-rasio",
+          topicLabel: "Kecukupan Data · Rasio",
+          prompt: `Berapakah banyak buku milik Andi?\n(1) Perbandingan banyak buku Andi dan Budi adalah ${a} : ${b}.\n(2) Jumlah buku Andi dan Budi adalah ${valA + valB} buah.`,
+          options,
+          correctKey,
+          explanation: `Rasio saja (1) tidak memberi nilai nyata; jumlah saja (2) tidak membedakan bagian. Bersama-sama: Andi = $\\frac{${a}}{${a + b}} \\times ${valA + valB} = ${valA}$ buku.`,
+        };
+      }
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-std-perbandingan-rasio",
+          topicLabel: "Kecukupan Data · Rasio",
+          prompt: `Diketahui perbandingan buku Andi dan Budi adalah ${a} : ${b}. Berapakah banyak buku Andi?\n(1) Selisih buku mereka adalah ${Math.abs(valB - valA)} buah.\n(2) Banyak buku keduanya masing-masing kurang dari 80 buah.`,
+          options,
+          correctKey,
+          explanation: `Dengan rasio ${a}:${b}, selisih ${Math.abs(valB - valA)} buah (1) langsung menentukan 1 bagian = ${k} sehingga Andi = ${valA}. Pernyataan (2) hanya memberi batas atas.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("S2");
+      return {
+        templateId: "kd-std-perbandingan-rasio",
+        topicLabel: "Kecukupan Data · Rasio",
+        prompt: `Diketahui perbandingan buku Andi dan Budi adalah ${a} : ${b}. Berapakah banyak buku Andi?\n(1) Jumlah buku mereka adalah bilangan genap.\n(2) Jumlah seluruh buku mereka adalah ${valA + valB} buah.`,
+        options,
+        correctKey,
+        explanation: `Pernyataan (1) terlalu umum. Pernyataan (2) langsung menghasilkan buku Andi = ${valA} buah.`,
+      };
+    },
+  },
+  {
+    id: "kd-std-pecahan-persen",
+    label: "Kecukupan Data: Persentase & Pecahan",
+    generate: () => {
+      const base = pick([120, 160, 200, 240, 400]);
+      const pct = pick([15, 20, 25, 40]);
+      const part = (base * pct) / 100;
+      const mode = pick(["S1", "EITHER", "BOTH"] as const);
+      if (mode === "EITHER") {
+        const { options, correctKey } = buildDsOptions("EITHER");
+        return {
+          templateId: "kd-std-pecahan-persen",
+          topicLabel: "Kecukupan Data · Persen & Pecahan",
+          prompt: `Berapakah nilai bilangan positif $x$?\n(1) $${pct}\\%$ dari $x$ adalah ${part}.\n(2) $\\frac{1}{4}$ dari $x$ adalah ${base / 4}.`,
+          options,
+          correctKey,
+          explanation: `Masing-masing pernyataan (1) maupun (2) membentuk satu persamaan linear dengan satu variabel yang langsung menghasilkan $x = ${base}$.`,
+        };
+      }
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-std-pecahan-persen",
+          topicLabel: "Kecukupan Data · Persen & Pecahan",
+          prompt: `Berapakah nilai bilangan positif $x$?\n(1) $${pct}\\%$ dari $x$ sama dengan ${part}.\n(2) $x$ lebih besar daripada 50.`,
+          options,
+          correctKey,
+          explanation: `Pernyataan (1) langsung memberi $x = ${part} \\div ${pct}\\% = ${base}$. Pernyataan (2) hanya memberi batas bawah.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("BOTH");
+      return {
+        templateId: "kd-std-pecahan-persen",
+        topicLabel: "Kecukupan Data · Persen & Pecahan",
+        prompt: `Berapakah nilai $y$?\n(1) $y$ adalah $${pct}\\%$ dari $x$.\n(2) Nilai $x = ${base}$.`,
+        options,
+        correctKey,
+        explanation: `Tanpa nilai $x$ di (2), (1) saja tidak cukup. Bersama-sama diperoleh $y = ${pct}\\% \\times ${base} = ${part}$.`,
+      };
+    },
+  },
+  {
+    id: "kd-std-deret-aritmatika",
+    label: "Kecukupan Data: Suku Deret Aritmatika",
+    generate: () => {
+      const u1 = randInt(3, 12);
+      const b = randInt(2, 6);
+      const n = pick([8, 10, 12]);
+      const un = u1 + (n - 1) * b;
+      const mode = pick(["BOTH", "S1", "EITHER"] as const);
+      if (mode === "BOTH") {
+        const { options, correctKey } = buildDsOptions("BOTH");
+        return {
+          templateId: "kd-std-deret-aritmatika",
+          topicLabel: "Kecukupan Data · Deret",
+          prompt: `Suatu barisan aritmatika memiliki suku ke-${n} ($U_{${n}}$). Berapakah nilai $U_{${n}}$?\n(1) Suku pertama $U_1 = ${u1}$.\n(2) Beda antar suku yang berurutan adalah $b = ${b}$.`,
+          options,
+          correctKey,
+          explanation: `Rumus $U_n = U_1 + (n-1)b$ membutuhkan suku pertama dan beda sekaligus. Bersama-sama: $U_{${n}} = ${u1} + ${n - 1}(${b}) = ${un}$.`,
+        };
+      }
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-std-deret-aritmatika",
+          topicLabel: "Kecukupan Data · Deret",
+          prompt: `Diketahui suku pertama barisan aritmatika adalah $U_1 = ${u1}$. Berapakah nilai $U_{${n}}$?\n(1) Suku ke-3 barisan tersebut adalah ${u1 + 2 * b}.\n(2) Semua suku barisan bernilai bilangan bulat positif.`,
+          options,
+          correctKey,
+          explanation: `Dari $U_1$ dan $U_3$ (1), beda $b = ${b}$ dapat dihitung sehingga $U_{${n}} = ${un}$. Pernyataan (2) tidak cukup.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("EITHER");
+      return {
+        templateId: "kd-std-deret-aritmatika",
+        topicLabel: "Kecukupan Data · Deret",
+        prompt: `Diketahui barisan aritmatika dengan suku pertama $U_1 = ${u1}$. Berapakah nilai $U_{${n}}$?\n(1) Beda barisan tersebut adalah $b = ${b}$.\n(2) Suku ke-4 barisan tersebut adalah ${u1 + 3 * b}.`,
+        options,
+        correctKey,
+        explanation: `Baik (1) maupun (2) bersama $U_1$ masing-masing menentukan $b = ${b}$, sehingga $U_{${n}} = ${un}$.`,
+      };
+    },
+  },
+  {
+    id: "kd-std-keliling-segitiga",
+    label: "Kecukupan Data: Keliling Segitiga Siku-Siku",
+    generate: () => {
+      const [a, b, c] = pick([[3, 4, 5], [6, 8, 10], [5, 12, 13], [8, 15, 17]]);
+      const mode = pick(["BOTH", "EITHER", "S1"] as const);
+      if (mode === "EITHER") {
+        const { options, correctKey } = buildDsOptions("EITHER");
+        return {
+          templateId: "kd-std-keliling-segitiga",
+          topicLabel: "Kecukupan Data · Geometri",
+          prompt: `Sebuah segitiga siku-siku memiliki salah satu sisi siku-siku sepanjang ${a} cm. Berapakah keliling segitiga tersebut?\n(1) Sisi siku-siku lainnya sepanjang ${b} cm.\n(2) Sisi miring (hipotenusa) segitiga tersebut sepanjang ${c} cm.`,
+          options,
+          correctKey,
+          explanation: `Dengan teorema Pythagoras, mengetahui 1 sisi siku-siku lain (1) ATAU sisi miring (2) masing-masing sudah cukup untuk mencari sisi ketiga dan kelilingnya (${a + b + c} cm).`,
+        };
+      }
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-std-keliling-segitiga",
+          topicLabel: "Kecukupan Data · Geometri",
+          prompt: `Sebuah segitiga siku-siku memiliki salah satu sisi siku-siku sepanjang ${a} cm. Berapakah keliling segitiga tersebut?\n(1) Luas segitiga tersebut adalah ${(a * b) / 2} cm².\n(2) Salah satu sudut lancipnya kurang dari 60°.`,
+          options,
+          correctKey,
+          explanation: `Dari luas dan satu sisi siku-siku (1), sisi siku-siku lain = ${b} cm lalu sisi miring = ${c} cm sehingga keliling = ${a + b + c} cm. Pernyataan (2) tidak cukup.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("BOTH");
+      return {
+        templateId: "kd-std-keliling-segitiga",
+        topicLabel: "Kecukupan Data · Geometri",
+        prompt: `Berapakah keliling sebuah segitiga siku-siku?\n(1) Panjang salah satu sisi siku-sikunya adalah ${a} cm.\n(2) Panjang sisi siku-siku lainnya adalah ${b} cm.`,
+        options,
+        correctKey,
+        explanation: `Satu sisi siku-siku saja belum cukup. Bersama-sama diperoleh sisi miring = $\\sqrt{${a}^2 + ${b}^2} = ${c}$ cm, sehingga keliling = ${a + b + c} cm.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -446,6 +610,158 @@ const HOTS_TEMPLATES: KdTemplate[] = [
         options,
         correctKey,
         explanation: `Setiap kelipatan 4 otomatis kelipatan 2. Contoh $n = 4$ memenuhi (1) & (2) tetapi tidak habis dibagi 8, sedangkan $n = 8$ habis dibagi 8. Tidak cukup.`,
+      };
+    },
+  },
+  {
+    id: "kd-hots-ketaksamaan-tanda",
+    label: "Kecukupan Data: Ketaksamaan & Tanda Bilangan",
+    generate: () => {
+      const mode = pick(["BOTH", "S2", "NEITHER"] as const);
+      if (mode === "BOTH") {
+        const { options, correctKey } = buildDsOptions("BOTH");
+        return {
+          templateId: "kd-hots-ketaksamaan-tanda",
+          topicLabel: "Kecukupan Data · Ketaksamaan",
+          prompt: `Diketahui $x$ dan $y$ bilangan real. Apakah $x \\times y > 0$?\n(1) $x < 0$\n(2) $y < 0$`,
+          options,
+          correctKey,
+          explanation: `Masing-masing pernyataan hanya menentukan tanda satu variabel. Bersama-sama: negatif × negatif = positif ($xy > 0$ pasti "Ya").`,
+        };
+      }
+      if (mode === "S2") {
+        const { options, correctKey } = buildDsOptions("S2");
+        return {
+          templateId: "kd-hots-ketaksamaan-tanda",
+          topicLabel: "Kecukupan Data · Ketaksamaan",
+          prompt: `Diketahui $a$ dan $b$ bilangan real bukan nol. Apakah $a > b$?\n(1) $a^2 > b^2$\n(2) $a - b > 3$`,
+          options,
+          correctKey,
+          explanation: `(1) tidak cukup karena $a = -5, b = 2$ memenuhi $a^2 > b^2$ padahal $a < b$. (2) langsung memastikan $a > b + 3 > b$ ("Ya").`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("NEITHER");
+      return {
+        templateId: "kd-hots-ketaksamaan-tanda",
+        topicLabel: "Kecukupan Data · Ketaksamaan",
+        prompt: `Diketahui $x$ dan $y$ bilangan real bukan nol. Apakah $x > y$?\n(1) $x^2 > y^2$\n(2) $x + y \\neq 0$`,
+        options,
+        correctKey,
+        explanation: `Uji dua pasangan yang memenuhi (1) dan (2): $(x=3, y=1)$ memberi $x > y$ (Ya), sedangkan $(x=-3, y=1)$ memberi $x < y$ (Tidak). Jadi tidak cukup.`,
+      };
+    },
+  },
+  {
+    id: "kd-hots-kecepatan-susul",
+    label: "Kecukupan Data: Kecepatan Menyusul",
+    generate: () => {
+      const mode = pick(["BOTH", "EITHER", "NEITHER"] as const);
+      if (mode === "BOTH") {
+        const { options, correctKey } = buildDsOptions("BOTH");
+        return {
+          templateId: "kd-hots-kecepatan-susul",
+          topicLabel: "Kecukupan Data · Kecepatan HOTS",
+          prompt: `Andi dan Budi berangkat dari kota yang sama menuju tujuan yang sama. Andi berangkat lebih dulu dengan kecepatan 40 km/jam, lalu Budi menyusul dengan kecepatan 60 km/jam. Berapa jam waktu yang dibutuhkan Budi untuk menyusul Andi?\n(1) Andi berangkat pukul 07.00.\n(2) Budi berangkat pukul 08.00.`,
+          options,
+          correctKey,
+          explanation: `Untuk menghitung jarak awal Andi dibutuhkan selisih jam berangkat keduanya. Bersama-sama: selisih = 1 jam → jarak awal 40 km → waktu susul = $\\frac{40}{60-40} = 2$ jam.`,
+        };
+      }
+      if (mode === "EITHER") {
+        const { options, correctKey } = buildDsOptions("EITHER");
+        return {
+          templateId: "kd-hots-kecepatan-susul",
+          topicLabel: "Kecukupan Data · Kecepatan HOTS",
+          prompt: `Mobil A melaju 50 km/jam di depan mobil B yang melaju 70 km/jam pada jalur searah. Berapa jam lagi mobil B menyusul mobil A?\n(1) Jarak kedua mobil saat ini adalah 40 km.\n(2) Mobil A berangkat 48 menit lebih awal dari titik yang sama.`,
+          options,
+          correctKey,
+          explanation: `(1) langsung memberi $\\Delta s = 40$ km → $t = 40/20 = 2$ jam. (2) juga memberi $\\Delta s = 50 \\times \\frac{48}{60} = 40$ km → $t = 2$ jam. Jadi (1) saja ATAU (2) saja cukup.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("NEITHER");
+      return {
+        templateId: "kd-hots-kecepatan-susul",
+        topicLabel: "Kecukupan Data · Kecepatan HOTS",
+        prompt: `Andi berangkat lebih dulu dari Budi menuju kota yang sama. Berapa menit waktu yang dibutuhkan Budi untuk menyusul Andi?\n(1) Budi berangkat 30 menit setelah Andi.\n(2) Kecepatan Budi lebih cepat daripada kecepatan Andi.`,
+        options,
+        correctKey,
+        explanation: `Tanpa nilai kecepatan spesifik keduanya (atau rasionya), selisih waktu berangkat dan info "lebih cepat" tidak cukup untuk menentukan waktu menyusul secara pasti.`,
+      };
+    },
+  },
+  {
+    id: "kd-hots-statistika-median",
+    label: "Kecukupan Data: Rata-rata Gabungan Dua Kelas",
+    generate: () => {
+      const mode = pick(["S1", "BOTH", "NEITHER"] as const);
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-hots-statistika-median",
+          topicLabel: "Kecukupan Data · Statistika HOTS",
+          prompt: `Rata-rata nilai ujian Kelas A adalah 70 dan Kelas B adalah 85. Berapakah rata-rata nilai gabungan kedua kelas?\n(1) Perbandingan banyak siswa Kelas A dan Kelas B adalah 2 : 1.\n(2) Nilai tertinggi di kedua kelas tersebut adalah 98.`,
+          options,
+          correctKey,
+          explanation: `Untuk rata-rata gabungan cukup diketahui rasio jumlah siswa: $\\frac{2(70)+1(85)}{3} = 75$. Pernyataan (2) tidak relevan.`,
+        };
+      }
+      if (mode === "BOTH") {
+        const { options, correctKey } = buildDsOptions("BOTH");
+        return {
+          templateId: "kd-hots-statistika-median",
+          topicLabel: "Kecukupan Data · Statistika HOTS",
+          prompt: `Berapakah rata-rata nilai gabungan Kelas A (20 siswa) dan Kelas B (30 siswa)?\n(1) Rata-rata nilai Kelas A adalah 76.\n(2) Rata-rata nilai Kelas B adalah 86.`,
+          options,
+          correctKey,
+          explanation: `Kedua rata-rata kelas diperlukan bersama-sama untuk menghitung $\\frac{20(76)+30(86)}{50} = 82$.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("NEITHER");
+      return {
+        templateId: "kd-hots-statistika-median",
+        topicLabel: "Kecukupan Data · Statistika HOTS",
+        prompt: `Rata-rata nilai Kelas A adalah 74 dan Kelas B adalah 84. Berapakah rata-rata nilai gabungan kedua kelas?\n(1) Jumlah seluruh siswa kedua kelas adalah 50 orang.\n(2) Nilai terendah di Kelas B lebih tinggi dari rata-rata Kelas A.`,
+        options,
+        correctKey,
+        explanation: `Total 50 siswa saja tanpa mengetahui komposisi/rasio masing-masing kelas tidak menentukan rata-rata gabungan secara unik.`,
+      };
+    },
+  },
+  {
+    id: "kd-hots-aritmatika-margin",
+    label: "Kecukupan Data: Persentase Untung / Diskon",
+    generate: () => {
+      const mode = pick(["S1", "EITHER", "BOTH"] as const);
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-hots-aritmatika-margin",
+          topicLabel: "Kecukupan Data · Aritmatika HOTS",
+          prompt: `Berapakah persentase keuntungan seorang pedagang terhadap harga belinya?\n(1) Perbandingan harga beli dan harga jual adalah 4 : 5.\n(2) Selisih harga jual dan harga beli adalah Rp50.000.`,
+          options,
+          correctKey,
+          explanation: `Jebakan klasik! Rasio harga beli : harga jual = 4 : 5 (1) langsung memastikan untung $\\frac{5-4}{4} \\times 100\\% = 25\\%$ tanpa perlu nominal rupiah. Pernyataan (2) saja tidak cukup tanpa harga beli.`,
+        };
+      }
+      if (mode === "EITHER") {
+        const { options, correctKey } = buildDsOptions("EITHER");
+        return {
+          templateId: "kd-hots-aritmatika-margin",
+          topicLabel: "Kecukupan Data · Aritmatika HOTS",
+          prompt: `Sebuah barang dijual dengan keuntungan tertentu. Berapakah persentase keuntungan terhadap harga belinya?\n(1) Harga jual sama dengan $\\frac{6}{5}$ kali harga beli.\n(2) Keuntungan bersih sama dengan 20% dari harga beli.`,
+          options,
+          correctKey,
+          explanation: `(1) langsung memberi untung $\\frac{1}{5} = 20\\%$. (2) juga langsung menyatakan untung = 20%. Jadi masing-masing cukup sendiri.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("BOTH");
+      return {
+        templateId: "kd-hots-aritmatika-margin",
+        topicLabel: "Kecukupan Data · Aritmatika HOTS",
+        prompt: `Berapakah persentase keuntungan yang diperoleh dari penjualan sebuah jaket?\n(1) Harga beli jaket tersebut Rp200.000.\n(2) Jaket dijual dengan laba bersih Rp40.000.`,
+        options,
+        correctKey,
+        explanation: `Nominal laba (2) dan harga beli (1) dibutuhkan bersama-sama untuk menghitung $\\frac{40.000}{200.000} \\times 100\\% = 20\\%$.`,
       };
     },
   },

@@ -1276,6 +1276,299 @@ function generateDeret(
   };
 }
 
+// Helper lokal untuk opsi huruf & pecahan unik
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+function buildLetterOptions(correctIdx: number, candidateOffsets: number[]): string[] {
+  const correct = ALPHABET[correctIdx];
+  const used = new Set<string>([correct]);
+  const pool: string[] = [correct];
+  for (const off of candidateOffsets) {
+    const idx = correctIdx + off;
+    if (idx < 0 || idx >= 26) continue;
+    const ch = ALPHABET[idx];
+    if (!used.has(ch)) {
+      used.add(ch);
+      pool.push(ch);
+    }
+    if (pool.length === 4) break;
+  }
+  for (let i = 0; i < 26 && pool.length < 4; i++) {
+    const ch = ALPHABET[i];
+    if (!used.has(ch)) {
+      used.add(ch);
+      pool.push(ch);
+    }
+  }
+  return pool.sort(() => Math.random() - 0.5);
+}
+
+function buildFractionOptions(correct: string, distractors: string[]): string[] {
+  const used = new Set<string>([correct]);
+  const pool: string[] = [correct];
+  for (const d of distractors) {
+    if (!used.has(d)) {
+      used.add(d);
+      pool.push(d);
+    }
+    if (pool.length === 4) break;
+  }
+  return pool.sort(() => Math.random() - 0.5);
+}
+
+function generateDeretExtra(
+  tplNum: number
+): PolaAngkaQuestion | null {
+  // Standard #7: Aritmatika 1 tingkat (naik / turun konstan)
+  if (tplNum === 7) {
+    const isUp = Math.random() < 0.65;
+    const step = isUp ? randInt(3, 12) : -randInt(3, 9);
+    const start = isUp ? randInt(4, 24) : randInt(60, 95);
+    const seq = Array.from({ length: 6 }, (_, i) => start + i * step);
+    const ans = seq[5];
+    const displaySeq = seq.map((v, i) => (i === 5 ? "?" : String(v)));
+    const signStep = step > 0 ? `+${step}` : `${step}`;
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Aritmatika 1 Tingkat",
+      prompt: "Tentukan angka berikutnya pada barisan bilangan berikut!",
+      sequence: displaySeq,
+      options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + Math.abs(step), ans - Math.abs(step), ans + 2]),
+      correctAnswer: String(ans),
+      formulaHint: `Beda tetap ${signStep} di setiap langkah`,
+      steps: [
+        `Selisih antarsuku selalu ${signStep}.`,
+        `Suku berikutnya: ${seq[4]} + (${step}) = ${ans}.`,
+      ],
+      tip: "Cek selisih dua suku berurutan pertama untuk menemukan pola tetap.",
+      difficulty: 1,
+    };
+  }
+
+  // Standard #8: Geometri bersih (×2, ×3, ÷2, ÷3)
+  if (tplNum === 8) {
+    const c = pick([
+      { seq: [3, 6, 12, 24, 48], rule: "×2" },
+      { seq: [5, 10, 20, 40, 80], rule: "×2" },
+      { seq: [4, 8, 16, 32, 64], rule: "×2" },
+      { seq: [2, 6, 18, 54, 162], rule: "×3" },
+      { seq: [3, 9, 27, 81, 243], rule: "×3" },
+      { seq: [4, 12, 36, 108, 324], rule: "×3" },
+      { seq: [160, 80, 40, 20, 10], rule: "÷2" },
+      { seq: [240, 120, 60, 30, 15], rule: "÷2" },
+      { seq: [192, 96, 48, 24, 12], rule: "÷2" },
+      { seq: [243, 81, 27, 9, 3], rule: "÷3" },
+      { seq: [324, 108, 36, 12, 4], rule: "÷3" },
+    ]);
+    const ans = c.seq[4];
+    const displaySeq = c.seq.map((v, i) => (i === 4 ? "?" : String(v)));
+    const delta = Math.max(1, Math.round(ans * 0.25));
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Geometri Bersih",
+      prompt: "Temukan suku selanjutnya pada deret geometri berikut!",
+      sequence: displaySeq,
+      options: buildNumericOptions(ans, [ans + delta, Math.max(1, ans - delta), ans + delta * 2, ans + 1, ans - 1]),
+      correctAnswer: String(ans),
+      formulaHint: `Rasio tetap (${c.rule}) tiap langkah`,
+      steps: [
+        `Tiap suku berubah dengan operasi ${c.rule}.`,
+        `Hasil: ${c.seq[3]} (${c.rule}) = ${ans}.`,
+      ],
+      tip: "Jika lonjakan angka terasa berlipat ganda atau terbagi rata, segera uji rasio perkalian/pembagian.",
+      difficulty: 1,
+    };
+  }
+
+  // Standard #9: 2 larik sederhana (selang-seling konstan)
+  if (tplNum === 9) {
+    const a0 = randInt(3, 12);
+    const b0 = randInt(15, 28);
+    const d1 = randInt(2, 6);
+    const d2 = pick([-2, -3, 3, 4, 5]);
+    const seq = [a0, b0, a0 + d1, b0 + d2, a0 + 2 * d1, b0 + 2 * d2, a0 + 3 * d1];
+    const ans = seq[6];
+    const displaySeq = seq.map((v, i) => (i === 6 ? "?" : String(v)));
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret 2 Larik Sederhana",
+      prompt: "Perhatikan barisan berselang-seling berikut. Angka pengganti tanda tanya adalah ...",
+      sequence: displaySeq,
+      options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + d1, ans - d1, seq[5] + d2]),
+      correctAnswer: String(ans),
+      formulaHint: `Larik ganjil (+${d1}), larik genap (${d2 > 0 ? `+${d2}` : d2})`,
+      steps: [
+        `Posisi ganjil: ${seq[0]}, ${seq[2]}, ${seq[4]}, ? (bertambah +${d1}).`,
+        `Hasil: ${seq[4]} + ${d1} = ${ans}.`,
+      ],
+      tip: "Saat angka tampak naik-turun, pisahkan posisi ganjil dan posisi genap.",
+      difficulty: 1,
+    };
+  }
+
+  // Standard #10: Deret huruf alfabet 1 tingkat
+  if (tplNum === 10) {
+    const isUp = Math.random() < 0.7;
+    const step = isUp ? pick([2, 3, 4]) : -pick([2, 3]);
+    const startIdx = isUp ? randInt(0, 25 - 5 * step) : randInt(5 * Math.abs(step), 25);
+    const idxs = Array.from({ length: 6 }, (_, i) => startIdx + i * step);
+    const ansIdx = idxs[5];
+    const displaySeq = idxs.map((v, i) => (i === 5 ? "?" : ALPHABET[v]));
+    const signStep = step > 0 ? `+${step}` : `${step}`;
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Huruf 1 Tingkat",
+      prompt: "Tentukan huruf berikutnya pada barisan alfabet berikut!",
+      sequence: displaySeq,
+      options: buildLetterOptions(ansIdx, [-2, -1, 1, 2, 3]),
+      correctAnswer: ALPHABET[ansIdx],
+      formulaHint: `Pergeseran posisi huruf tetap ${signStep}`,
+      steps: [
+        `Konversi ke nomor urut A=1..Z=26: ${idxs.slice(0, 5).map((v) => v + 1).join(", ")}.`,
+        `Tiap langkah bergeser ${signStep} → nomor ${ansIdx + 1} = huruf ${ALPHABET[ansIdx]}.`,
+      ],
+      tip: "Hafal patokan EJOTY (5, 10, 15, 20, 25) agar ubah huruf ↔ angka jadi kilat!",
+      difficulty: 1,
+    };
+  }
+
+  // HOTS #11: Deret 3 larik loncat
+  if (tplNum === 11) {
+    const a0 = randInt(2, 8);
+    const b0 = randInt(10, 18);
+    const c0 = randInt(30, 48);
+    const d1 = randInt(3, 6);
+    const d2 = pick([-2, -3, 2, 4]);
+    const d3 = randInt(5, 9);
+    const seq = [
+      a0, b0, c0,
+      a0 + d1, b0 + d2, c0 - d3,
+      a0 + 2 * d1, b0 + 2 * d2, c0 - 2 * d3,
+    ];
+    const ans = seq[8];
+    const displaySeq = seq.map((v, i) => (i === 8 ? "?" : String(v)));
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret 3 Larik Loncat",
+      prompt: "Identifikasi tiga pola yang berjalan paralel untuk mengisi tanda tanya!",
+      sequence: displaySeq,
+      options: buildNumericOptions(ans, [ans + 2, ans - 2, ans + d3, ans - d3, ans + 4]),
+      correctAnswer: String(ans),
+      formulaHint: `3 larik: (+${d1}), (${d2 > 0 ? `+${d2}` : d2}), (−${d3})`,
+      steps: [
+        `Larik ke-3 (posisi 3, 6, 9): ${seq[2]}, ${seq[5]}, ? (selisih −${d3}).`,
+        `Hasil: ${seq[5]} − ${d3} = ${ans}.`,
+      ],
+      tip: "Jika deret panjang (≥8 suku) melompat acak, langsung uji pembagian 3 larik (indeks 1-4-7, 2-5-8, 3-6-9).",
+      difficulty: 3,
+    };
+  }
+
+  // HOTS #12: Deret huruf bertingkat / 2 larik
+  if (tplNum === 12) {
+    if (Math.random() < 0.5) {
+      // Huruf loncat bertingkat (+1, +2, +3, +4, +5) -> total +15
+      const startIdx = randInt(0, 10);
+      const idxs = [startIdx];
+      const jumps: number[] = [];
+      for (let j = 1; j <= 5; j++) {
+        jumps.push(j);
+        idxs.push(idxs[idxs.length - 1] + j);
+      }
+      const ansIdx = idxs[5];
+      return {
+        id: makeId("dr"),
+        kind: "deret",
+        patternName: "Deret Huruf Bertingkat",
+        prompt: "Tentukan huruf selanjutnya pada deret huruf bertingkat berikut!",
+        sequence: idxs.map((v, i) => (i === 5 ? "?" : ALPHABET[v])),
+        options: buildLetterOptions(ansIdx, [-2, -1, 1, 2, -3]),
+        correctAnswer: ALPHABET[ansIdx],
+        formulaHint: "Selisih huruf bertambah: +1, +2, +3, +4, +5",
+        steps: [
+          `Posisi huruf: ${idxs.slice(0, 5).map((v) => v + 1).join(", ")}.`,
+          `Lonjakan berikutnya +5 → ${idxs[4] + 1} + 5 = ${ansIdx + 1} (${ALPHABET[ansIdx]}).`,
+        ],
+        tip: "Tulis selisih antarhuruf di bawah barisan agar pola bertingkat (+1, +2, +3...) langsung tampak.",
+        difficulty: 3,
+      };
+    }
+    // Huruf 2 larik (maju +2/+3, mundur -2/-3)
+    const d1 = pick([2, 3]);
+    const d2 = -pick([2, 3]);
+    const a0 = randInt(0, 25 - 3 * d1);
+    const b0 = randInt(3 * Math.abs(d2), 25);
+    const idxs = [a0, b0, a0 + d1, b0 + d2, a0 + 2 * d1, b0 + 2 * d2, a0 + 3 * d1];
+    const ansIdx = idxs[6];
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Huruf 2 Larik",
+      prompt: "Uraikan dua larik huruf yang saling berselang untuk menentukan huruf berikutnya!",
+      sequence: idxs.map((v, i) => (i === 6 ? "?" : ALPHABET[v])),
+      options: buildLetterOptions(ansIdx, [-2, -1, 1, 2, 3]),
+      correctAnswer: ALPHABET[ansIdx],
+      formulaHint: `Larik ganjil (+${d1}), larik genap (${d2})`,
+      steps: [
+        `Posisi ganjil: ${ALPHABET[idxs[0]]}, ${ALPHABET[idxs[2]]}, ${ALPHABET[idxs[4]]}, ? (+${d1}).`,
+        `Hasil: ${ALPHABET[idxs[4]]} + ${d1} = ${ALPHABET[ansIdx]}.`,
+      ],
+      tip: "Untuk deret huruf yang maju-mundur, pisahkan huruf urutan ganjil dan genap.",
+      difficulty: 3,
+    };
+  }
+
+  // HOTS #13: Deret pecahan (pola pembilang & penyebut terpisah)
+  if (tplNum === 13) {
+    const numStart = randInt(1, 5);
+    const numStep = pick([2, 3, 4]);
+    const denMode = Math.random() < 0.5 ? "pow2" : "arith";
+    const nums = Array.from({ length: 5 }, (_, i) => numStart + i * numStep);
+    const dens =
+      denMode === "pow2"
+        ? Array.from({ length: 5 }, (_, i) => 2 * Math.pow(2, i)) // 2, 4, 8, 16, 32
+        : (() => {
+            const ds = pick([3, 4, 5]);
+            const d0 = pick([3, 5, 7]);
+            return Array.from({ length: 5 }, (_, i) => d0 + i * ds);
+          })();
+    const correct = `${nums[4]}/${dens[4]}`;
+    const distractors = [
+      `${nums[4] + 1}/${dens[4]}`,
+      `${nums[4]}/${dens[4] + (denMode === "pow2" ? -8 : 2)}`,
+      `${nums[4] + numStep}/${dens[4]}`,
+      `${nums[4] - 1}/${dens[4]}`,
+    ].filter((s) => s !== correct);
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Pola Pecahan",
+      prompt: "Amati pola pembilang dan penyebut secara terpisah. Pecahan berikutnya adalah ...",
+      sequence: nums.map((n, i) => (i === 4 ? "?" : `${n}/${dens[i]}`)),
+      options: buildFractionOptions(correct, distractors),
+      correctAnswer: correct,
+      formulaHint:
+        denMode === "pow2"
+          ? `Pembilang +${numStep}, penyebut ×2`
+          : `Pembilang +${numStep}, penyebut +${dens[1] - dens[0]}`,
+      steps: [
+        `Pembilang: ${nums.slice(0, 4).join(", ")} → ${nums[4]} (+${numStep}).`,
+        `Penyebut: ${dens.slice(0, 4).join(", ")} → ${dens[4]}.`,
+        `Gabungan pecahan berikutnya: ${correct}.`,
+      ],
+      tip: "Jangan menyederhanakan paksa di awal; pisahkan pola pembilang dan penyebut terlebih dahulu.",
+      difficulty: 3,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Dynamic survival time limit in seconds (starts at 45s, scales down to 14s).
  */
@@ -1338,9 +1631,11 @@ export function generatePolaAngkaByTier(
       case "suku-ke-n":
         q = generateSukuKeN(1, 1);
         break;
-      case "deret":
-        q = generateDeret(1, 1);
+      case "deret": {
+        const tpl = pick([1, 7, 8, 9, 10] as const);
+        q = tpl === 1 ? generateDeret(1, 1) : generateDeretExtra(tpl)!;
         break;
+      }
     }
     return {
       ...q,
@@ -1367,8 +1662,8 @@ export function generatePolaAngkaByTier(
       break;
     }
     case "deret": {
-      const tpl = pick([2, 3, 4, 5, 6] as const);
-      q = generateDeret(15, tpl);
+      const tpl = pick([2, 3, 4, 5, 6, 11, 12, 13] as const);
+      q = tpl >= 11 ? generateDeretExtra(tpl)! : generateDeret(15, tpl);
       break;
     }
   }
@@ -1400,7 +1695,11 @@ export const POLA_ANGKA_TEMPLATE_META: PolaAngkaTemplateMeta[] = [
   { id: "pa-std-mv-6", kind: "matriks-vertikal", tplNum: 6, tier: "standard", label: "Matriks Vertikal: Rata-rata" },
   { id: "pa-std-sn-1", kind: "suku-ke-n", tplNum: 1, tier: "standard", label: "Suku ke-n: Fungsi Linear Naik" },
   { id: "pa-std-dr-1", kind: "deret", tplNum: 1, tier: "standard", label: "Deret: Aritmatika Bertingkat" },
-  // HOTS (19)
+  { id: "pa-std-dr-7", kind: "deret", tplNum: 7, tier: "standard", label: "Deret: Aritmatika 1 Tingkat" },
+  { id: "pa-std-dr-8", kind: "deret", tplNum: 8, tier: "standard", label: "Deret: Geometri Bersih" },
+  { id: "pa-std-dr-9", kind: "deret", tplNum: 9, tier: "standard", label: "Deret: 2 Larik Sederhana" },
+  { id: "pa-std-dr-10", kind: "deret", tplNum: 10, tier: "standard", label: "Deret: Huruf Alfabet 1 Tingkat" },
+  // HOTS (22)
   { id: "pa-hots-mh-4", kind: "matriks-horizontal", tplNum: 4, tier: "hots", label: "Matriks Horizontal: (c1+c2)/c3 = c4" },
   { id: "pa-hots-mh-6", kind: "matriks-horizontal", tplNum: 6, tier: "hots", label: "Matriks Horizontal: c1×c2 = c3×c4" },
   { id: "pa-hots-mh-8", kind: "matriks-horizontal", tplNum: 8, tier: "hots", label: "Matriks Horizontal: c1² ± c2 = c3" },
@@ -1420,6 +1719,9 @@ export const POLA_ANGKA_TEMPLATE_META: PolaAngkaTemplateMeta[] = [
   { id: "pa-hots-dr-4", kind: "deret", tplNum: 4, tier: "hots", label: "Deret: 2 Larik Loncat" },
   { id: "pa-hots-dr-5", kind: "deret", tplNum: 5, tier: "hots", label: "Deret: Bergantian ×2 & +k" },
   { id: "pa-hots-dr-6", kind: "deret", tplNum: 6, tier: "hots", label: "Deret: Kuadrat Berurutan Geser" },
+  { id: "pa-hots-dr-11", kind: "deret", tplNum: 11, tier: "hots", label: "Deret: 3 Larik Loncat" },
+  { id: "pa-hots-dr-12", kind: "deret", tplNum: 12, tier: "hots", label: "Deret: Huruf Bertingkat / 2 Larik" },
+  { id: "pa-hots-dr-13", kind: "deret", tplNum: 13, tier: "hots", label: "Deret: Pola Pecahan" },
 ];
 
 export function generatePolaAngkaByTemplateId(
@@ -1441,7 +1743,7 @@ export function generatePolaAngkaByTemplateId(
       q = generateSukuKeN(qNum, tplNum);
       break;
     case "deret":
-      q = generateDeret(qNum, tplNum);
+      q = tplNum >= 7 ? generateDeretExtra(tplNum)! : generateDeret(qNum, tplNum);
       break;
   }
   return {

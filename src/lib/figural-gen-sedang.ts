@@ -1007,4 +1007,239 @@ export const SEDANG_TEMPLATES: FiguralTemplateDef[] = [
       };
     },
   },
+
+  // 16. Analogi Sedang: Pergeseran Titik Sudut + Rotasi Panah Ganda
+  {
+    id: "sedang-ana-double-shift",
+    category: "analogi",
+    level: "sedang",
+    generate() {
+      const cStep = pick([1, 2, -1]);
+      const dStep = pick([90, -90, 180]);
+      const pC = randInt(0, 3);
+      const pD = pick([0, 90, 180, 270]);
+      const rC = mod(pC + pick([1, 2]), 4);
+      const rD = pick([0, 90, 180, 270]);
+
+      const P: FiguralTileSpec = { kind: "corner-arrow", corner: pC, deg: pD };
+      const Q: FiguralTileSpec = { kind: "corner-arrow", corner: mod(pC + cStep, 4), deg: mod(pD + dStep, 360) };
+      const R: FiguralTileSpec = { kind: "corner-arrow", corner: rC, deg: rD };
+      const ansC = mod(rC + cStep, 4);
+      const ansD = mod(rD + dStep, 360);
+      const S: FiguralTileSpec = { kind: "corner-arrow", corner: ansC, deg: ansD };
+
+      const { options, answer } = buildOptions(
+        S,
+        [
+          { kind: "corner-arrow", corner: mod(ansC + 1, 4), deg: ansD },
+          { kind: "corner-arrow", corner: ansC, deg: mod(ansD + 90, 360) },
+          { kind: "corner-arrow", corner: ansC, deg: mod(ansD + 180, 360) },
+          { kind: "corner-arrow", corner: mod(ansC + 2, 4), deg: mod(ansD + 90, 360) },
+        ],
+        () => ({ kind: "corner-arrow", corner: randInt(0, 3), deg: pick([0, 90, 180, 270]) })
+      );
+
+      return {
+        templateId: "sedang-ana-double-shift",
+        category: "analogi",
+        level: "sedang",
+        title: "Analogi Geser Sudut & Putar Panah",
+        prompt: "Terapkan perpindahan titik sudut dan rotasi panah yang sama dari P ke Q untuk menentukan hasil R.",
+        stimulus: { layout: "analogy", p: P, q: Q, r: R },
+        options,
+        answer,
+        hint: "Amati selisih sudut titik (±1 atau +2 langkah) dan besar putaran panah secara terpisah.",
+        explanation: `Titik sudut bergeser ${cStep > 0 ? `+${cStep}` : cStep} langkah dan panah berputar ${dStep > 0 ? `+${dStep}°` : `${dStep}°`} (Kunci: ${answer}).`,
+        animation: {
+          title: "Transformasi Ganda Sudut + Panah",
+          frames: [
+            { caption: "Amati perubahan P → Q", tiles: [P, Q], operators: ["→"], labels: ["P", "Q"] },
+            { caption: `Terapkan ke R → Hasil (Kunci: ${answer})`, tiles: [R, { ...S, highlight: "emerald" }], operators: ["→"], labels: ["R", "Hasil"] },
+          ],
+        },
+      };
+    },
+  },
+
+  // 17. Serial Sedang: Rotasi Bergantian (+90° lalu +180° / −90°)
+  {
+    id: "sedang-ser-alternating-rot",
+    category: "serial",
+    level: "sedang",
+    generate() {
+      const startDeg = pick([0, 90, 180, 270]);
+      const stepOdd = pick([90, -90]);
+      const stepEven = 180;
+      const degs = [startDeg];
+      for (let i = 1; i <= 4; i++) {
+        const delta = i % 2 === 1 ? stepOdd : stepEven;
+        degs.push(mod(degs[i - 1] + delta, 360));
+      }
+      const frames: FiguralTileSpec[] = degs.slice(0, 4).map((deg, idx) => ({
+        kind: "corner-arrow",
+        corner: mod(idx, 4),
+        deg,
+      }));
+      const ansDeg = degs[4];
+      const correct: FiguralTileSpec = { kind: "corner-arrow", corner: 0, deg: ansDeg };
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "corner-arrow", corner: 0, deg: mod(ansDeg + 90, 360) },
+          { kind: "corner-arrow", corner: 0, deg: mod(ansDeg + 180, 360) },
+          { kind: "corner-arrow", corner: 1, deg: ansDeg },
+          { kind: "corner-arrow", corner: 2, deg: mod(ansDeg + 270, 360) },
+        ],
+        () => ({ kind: "corner-arrow", corner: randInt(0, 3), deg: pick([0, 90, 180, 270]) })
+      );
+
+      return {
+        templateId: "sedang-ser-alternating-rot",
+        category: "serial",
+        level: "sedang",
+        title: "Rotasi Bergantian & Orbit Sudut",
+        prompt: "Perhatikan pola rotasi panah yang bergantian besar sudutnya untuk menentukan gambar ke-5.",
+        stimulus: { layout: "serial", frames, askLabel: "5" },
+        options,
+        answer,
+        hint: "Langkah ganjil berputar ±90°, langkah genap berputar 180° sambil titik sudut maju 1 langkah CW.",
+        explanation: `Titik sudut kembali ke posisi awal (0), dan arah panah mengikuti pola bergantian (${stepOdd > 0 ? `+${stepOdd}°` : `${stepOdd}°`}, +180°) menuju ${ansDeg}° (Kunci: ${answer}).`,
+        animation: {
+          title: "Pola Rotasi Bergantian",
+          frames: degs.map((deg, i) => ({
+            caption: `Langkah ${i + 1}: Panah ${deg}°${i === 4 ? ` (Kunci: ${answer})` : ""}`,
+            tiles: [{ kind: "corner-arrow", corner: mod(i, 4), deg, highlight: i === 4 ? "emerald" : "blue" }],
+            labels: [`Langkah ${i + 1}`],
+          })),
+        },
+      };
+    },
+  },
+
+  // 18. Serial Sedang: Takik Saling Berhadapan (Mirror) + Hitung Titik
+  {
+    id: "sedang-ser-count-mirror",
+    category: "serial",
+    level: "sedang",
+    generate() {
+      const axis = pick([["T", "B"] as CardinalDir[], ["L", "R"] as CardinalDir[]]);
+      const startPhase = pick([0, 1]);
+      const asc = pick([true, false]);
+      const startD = asc ? 1 : 6;
+      const stepD = asc ? 1 : -1;
+
+      const makeF = (i: number, hl?: FiguralTileSpec["highlight"]): FiguralTileSpec => ({
+        kind: "notch-dots",
+        notch: axis[(startPhase + i) % 2],
+        dots: startD + i * stepD,
+        highlight: hl,
+      });
+
+      const frames = [0, 1, 2, 3].map((i) => makeF(i));
+      const ansN = axis[(startPhase + 4) % 2];
+      const oppN = axis[(startPhase + 5) % 2];
+      const ansD = startD + 4 * stepD;
+      const correct = makeF(4);
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "notch-dots", notch: oppN, dots: ansD },
+          { kind: "notch-dots", notch: ansN, dots: Math.max(1, ansD - 1) },
+          { kind: "notch-dots", notch: ansN, dots: Math.min(6, ansD + 1) },
+          { kind: "notch-dots", notch: oppN, dots: Math.max(1, ansD - 1) },
+        ],
+        () => ({ kind: "notch-dots", notch: pick(CARDINALS), dots: randInt(1, 6) })
+      );
+
+      return {
+        templateId: "sedang-ser-count-mirror",
+        category: "serial",
+        level: "sedang",
+        title: "Cermin Takik & Progresi Titik",
+        prompt: "Amati posisi takik yang memantul bolak-balik dan perubahan jumlah titik untuk menentukan gambar ke-5.",
+        stimulus: { layout: "serial", frames, askLabel: "5" },
+        options,
+        answer,
+        hint: "Takik berpindah ke sisi seberangnya tiap langkah, sedangkan titik berubah ±1.",
+        explanation: `Pada langkah ke-5 takik berada di sisi ${ansN} dengan ${ansD} titik (Kunci: ${answer}).`,
+        animation: {
+          title: "Pantulan Takik + Deret Titik",
+          frames: [0, 1, 2, 3, 4].map((i) => ({
+            caption: `Langkah ${i + 1}: Takik ${axis[(startPhase + i) % 2]}, ${startD + i * stepD} titik${i === 4 ? ` (Kunci: ${answer})` : ""}`,
+            tiles: [makeF(i, i === 4 ? "emerald" : "blue")],
+            labels: [`Langkah ${i + 1}`],
+          })),
+        },
+      };
+    },
+  },
+
+  // 19. Matriks Sedang: Pergeseran Siklik Baris Kisi 3×3
+  {
+    id: "sedang-mat-col-shift",
+    category: "matriks",
+    level: "sedang",
+    generate() {
+      const shiftRight = (g: number[][]): number[][] =>
+        g.map((row) => [row[2], row[0], row[1]]);
+
+      const makeBase = (): number[][] => {
+        const g = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        const coords = shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8]).slice(0, pick([3, 4]));
+        for (const k of coords) g[Math.floor(k / 3)][k % 3] = 1;
+        return g;
+      };
+
+      const r1c1 = makeBase();
+      const r2c1 = makeBase();
+      const r3c1 = makeBase();
+      const rows = [r1c1, r2c1, r3c1].map((base) => {
+        const c2 = shiftRight(base);
+        const c3 = shiftRight(c2);
+        return [base, c2, c3];
+      });
+
+      const cells: FiguralTileSpec[] = rows.flat().map((g) => ({ kind: "grid-3x3", cells: g }));
+      const ansG = rows[2][2];
+      const correct: FiguralTileSpec = { kind: "grid-3x3", cells: ansG };
+
+      const shiftLeft = (g: number[][]): number[][] => g.map((row) => [row[1], row[2], row[0]]);
+      const flipCenter = (g: number[][]): number[][] =>
+        g.map((row, ri) => row.map((v, ci) => (ri === 1 && ci === 1 ? (v ? 0 : 1) : v)));
+      const invert = (g: number[][]): number[][] => g.map((row) => row.map((v) => (v ? 0 : 1)));
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "grid-3x3", cells: shiftLeft(ansG) },
+          { kind: "grid-3x3", cells: flipCenter(ansG) },
+          { kind: "grid-3x3", cells: invert(ansG) },
+          { kind: "grid-3x3", cells: rows[2][1] },
+        ],
+        () => ({ kind: "grid-3x3", cells: makeBase() })
+      );
+
+      return {
+        templateId: "sedang-mat-col-shift",
+        category: "matriks",
+        level: "sedang",
+        title: "Pergeseran Siklik Kisi 3×3",
+        prompt: "Pada setiap baris, pola sel bergerak melingkar ke kanan dari Kolom 1 ke Kolom 3. Lengkapi kotak ke-9.",
+        stimulus: { layout: "matrix", cells: [...cells.slice(0, 8), null] },
+        options,
+        answer,
+        hint: "Setiap kolom menggeser isi 1 kolom ke kanan; kolom paling kanan kembali masuk ke kolom paling kiri.",
+        explanation: `Geser seluruh sel pada Baris 3 Kolom 2 satu langkah ke kanan secara siklik sehingga menghasilkan kunci ${answer}.`,
+        animation: {
+          title: "Geser Siklik ke Kanan",
+          frames: [
+            { caption: "Baris 3: Kolom 1 → Kolom 2", tiles: [cells[6], cells[7]], operators: ["→"], labels: ["Kol 1", "Kol 2"] },
+            { caption: `Baris 3: Kolom 2 → Kolom 3 (Kunci: ${answer})`, tiles: [cells[7], { ...correct, highlight: "emerald" }], operators: ["→"], labels: ["Kol 2", "Hasil"] },
+          ],
+        },
+      };
+    },
+  },
 ];

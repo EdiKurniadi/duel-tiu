@@ -764,7 +764,232 @@ export function generatePerbandinganBerbalikQuestion(): GameQuestion {
 // GENERATOR HOTS (LEVEL "lanjutan" — 90 DETIK, MULTI-LANGKAH)
 // =========================================================================
 
-type PerbandinganHotsKind = "proyek" | "campuran3" | "berantai3" | "ubah-rasio";
+type PerbandinganHotsKind =
+  | "proyek"
+  | "campuran3"
+  | "berantai3"
+  | "ubah-rasio"
+  | "kerja-bersama"
+  | "pipa-bocor"
+  | "pakan-bertahap"
+  | "rasio-uang-transfer"
+  | "proyek-ganti-jam"
+  | "kerja-bergantian";
+
+function generatePerbandinganStdExtra(templateId: string): GameQuestion | null {
+  if (templateId === "pb-std-skala-peta") {
+    const scale = sample([200000, 250000, 400000, 500000, 600000, 800000, 1000000]);
+    const mapCm = randInt(4, 15);
+    const actualKm = (mapCm * scale) / 100000;
+    const askActual = Math.random() < 0.5;
+    if (askActual) {
+      const correct = `${formatNumber(actualKm)} km`;
+      return {
+        id: `pb-std-skala-peta-${Math.random().toString(36).slice(2, 8)}`,
+        kind: "senilai",
+        prompt: `Pada sebuah peta berskala 1 : ${formatNumber(scale)}, jarak dua kota adalah ${mapCm} cm. Berapakah jarak sebenarnya kedua kota tersebut?`,
+        subtext: "Skala Peta",
+        options: makeFourOptions(correct, [
+          `${formatNumber(actualKm + mapCm)} km`,
+          `${formatNumber(Math.max(1, actualKm - 5))} km`,
+          `${formatNumber(actualKm + 10)} km`,
+          `${formatNumber(actualKm * 2)} km`,
+        ]),
+        correctAnswer: correct,
+        tip: `Jarak sebenarnya = ${mapCm} cm × ${formatNumber(scale)} = ${formatNumber(mapCm * scale)} cm = ${formatNumber(actualKm)} km.`,
+      };
+    }
+    const correct = `${mapCm} cm`;
+    return {
+      id: `pb-std-skala-peta-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "senilai",
+      prompt: `Jarak sebenarnya dua kota adalah ${formatNumber(actualKm)} km. Jika digambar pada peta berskala 1 : ${formatNumber(scale)}, berapakah jarak kedua kota pada peta?`,
+      subtext: "Skala Peta",
+      options: makeFourOptions(correct, [
+        `${mapCm + 2} cm`,
+        `${Math.max(1, mapCm - 2)} cm`,
+        `${mapCm + 4} cm`,
+        `${mapCm + 5} cm`,
+      ]),
+      correctAnswer: correct,
+      tip: `Jarak pada peta = ${formatNumber(actualKm * 100000)} cm ÷ ${formatNumber(scale)} = ${mapCm} cm.`,
+    };
+  }
+
+  if (templateId === "pb-std-denah-luas") {
+    const scale = sample([100, 200, 250, 500]);
+    const pCm = sample([4, 6, 8, 10]);
+    const lCm = sample([3, 4, 5, 6]);
+    const pM = (pCm * scale) / 100;
+    const lM = (lCm * scale) / 100;
+    const area = pM * lM;
+    const correct = `${formatNumber(area)} m²`;
+    return {
+      id: `pb-std-denah-luas-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "senilai",
+      prompt: `Sebuah ruang aula pada denah berskala 1 : ${scale} berukuran panjang ${pCm} cm dan lebar ${lCm} cm. Berapakah luas sebenarnya ruang aula tersebut?`,
+      subtext: "Skala Denah & Luas",
+      options: makeFourOptions(correct, [
+        `${formatNumber(pCm * lCm * (scale / 100))} m²`,
+        `${formatNumber(area + pM)} m²`,
+        `${formatNumber(Math.max(1, area - lM))} m²`,
+        `${formatNumber(area * 2)} m²`,
+      ]),
+      correctAnswer: correct,
+      tip: `Panjang asli = ${pM} m, lebar asli = ${lM} m. Luas sebenarnya = ${pM} × ${lM} = ${formatNumber(area)} m².`,
+    };
+  }
+
+  if (templateId === "pb-std-bbm-jarak") {
+    const rate = sample([10, 12, 14, 15, 16]);
+    const b1 = sample([4, 5, 6, 8]);
+    const d1 = b1 * rate;
+    const b2 = b1 + sample([3, 4, 5, 6]);
+    const d2 = b2 * rate;
+    const correct = `${b2} liter`;
+    return {
+      id: `pb-std-bbm-jarak-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "senilai",
+      prompt: `Sebuah mobil membutuhkan ${b1} liter bensin untuk menempuh jarak ${d1} km. Jika jarak yang akan ditempuh adalah ${d2} km, berapa liter bensin yang dibutuhkan?`,
+      subtext: "Perbandingan Senilai · BBM",
+      options: makeFourOptions(correct, [
+        `${b2 + 2} liter`,
+        `${Math.max(1, b2 - 2)} liter`,
+        `${b2 + 4} liter`,
+        `${b1 + 1} liter`,
+      ]),
+      correctAnswer: correct,
+      tip: `Konsumsi = ${rate} km/liter. Untuk ${d2} km dibutuhkan ${d2} ÷ ${rate} = ${b2} liter.`,
+    };
+  }
+
+  if (templateId === "pb-std-produksi-mesin") {
+    const rate = sample([12, 15, 18, 20, 24]);
+    const t1 = sample([2, 3, 4, 5]);
+    const u1 = rate * t1;
+    const t2 = t1 + sample([3, 4, 5]);
+    const u2 = rate * t2;
+    const unit = sample(["botol minuman", "kotak kemasan", "buku cetak", "lembar cetak"]);
+    const correct = `${formatNumber(u2)} ${unit}`;
+    return {
+      id: `pb-std-produksi-mesin-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "senilai",
+      prompt: `Sebuah mesin memproduksi ${formatNumber(u1)} ${unit} dalam waktu ${t1} jam. Dengan kecepatan yang sama, berapa banyak ${unit} yang dihasilkan dalam ${t2} jam?`,
+      subtext: "Perbandingan Senilai · Produksi",
+      options: makeFourOptions(correct, [
+        `${formatNumber(u2 + rate)} ${unit}`,
+        `${formatNumber(Math.max(1, u2 - rate))} ${unit}`,
+        `${formatNumber(u2 + rate * 2)} ${unit}`,
+        `${formatNumber(u1 + rate)} ${unit}`,
+      ]),
+      correctAnswer: correct,
+      tip: `Laju produksi = ${rate} ${unit}/jam. Dalam ${t2} jam = ${rate} × ${t2} = ${formatNumber(u2)} ${unit}.`,
+    };
+  }
+
+  if (templateId === "pb-std-pakan-ternak") {
+    const stock = sample(LIVESTOCK);
+    const c = sample([
+      { n1: 30, d1: 24, n2: 40, d2: 18 },
+      { n1: 45, d1: 20, n2: 60, d2: 15 },
+      { n1: 36, d1: 15, n2: 45, d2: 12 },
+      { n1: 24, d1: 25, n2: 30, d2: 20 },
+      { n1: 50, d1: 18, n2: 45, d2: 20 },
+      { n1: 40, d1: 21, n2: 35, d2: 24 },
+    ]);
+    const action = c.n2 > c.n1 ? `ditambah ${c.n2 - c.n1} ekor` : `dijual ${c.n1 - c.n2} ekor`;
+    const correct = `${c.d2} hari`;
+    return {
+      id: `pb-std-pakan-ternak-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Seorang peternak memiliki persediaan ${stock.pakan} untuk ${c.n1} ekor ${stock.animal} selama ${c.d1} hari. Jika ${stock.animal} tersebut ${action}, berapa hari persediaan pakan itu akan habis?`,
+      subtext: "Berbalik Nilai · Stok Pakan",
+      options: makeFourOptions(correct, [
+        `${c.d2 + 3} hari`,
+        `${Math.max(1, c.d2 - 3)} hari`,
+        `${c.d2 + 6} hari`,
+        `${c.d1 + Math.abs(c.d1 - c.d2)} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Berbalik nilai: (${c.n1} × ${c.d1}) ÷ ${c.n2} = ${c.d2} hari.`,
+    };
+  }
+
+  if (templateId === "pb-std-pekerja-hari") {
+    const c = sample([
+      { w1: 12, d1: 20, d2: 15, w2: 16 },
+      { w1: 15, d1: 24, d2: 18, w2: 20 },
+      { w1: 18, d1: 20, d2: 12, w2: 30 },
+      { w1: 20, d1: 21, d2: 14, w2: 30 },
+      { w1: 16, d1: 25, d2: 20, w2: 20 },
+      { w1: 10, d1: 28, d2: 20, w2: 14 },
+    ]);
+    const extra = c.w2 - c.w1;
+    const correct = `${extra} orang`;
+    return {
+      id: `pb-std-pekerja-hari-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Suatu proyek dapat diselesaikan oleh ${c.w1} pekerja dalam ${c.d1} hari. Jika proyek ingin dipercepat menjadi ${c.d2} hari, berapa banyak tambahan pekerja yang diperlukan?`,
+      subtext: "Berbalik Nilai · Tambahan Pekerja",
+      options: makeFourOptions(correct, [
+        `${c.w2} orang`,
+        `${extra + 2} orang`,
+        `${Math.max(1, extra - 2)} orang`,
+        `${extra + 4} orang`,
+      ]),
+      correctAnswer: correct,
+      tip: `Total pekerja dibutuhkan = (${c.w1} × ${c.d1}) ÷ ${c.d2} = ${c.w2} orang. Tambahan = ${c.w2} − ${c.w1} = ${extra} orang.`,
+    };
+  }
+
+  if (templateId === "pb-std-bagi-uang-3") {
+    const ratios = [
+      [2, 3, 5], [1, 2, 3], [2, 3, 4], [1, 3, 4], [2, 5, 3],
+    ];
+    const [a, b, c] = sample(ratios);
+    const sumR = a + b + c;
+    const unit = sample([50000, 100000, 150000, 200000]);
+    const total = sumR * unit;
+    const posNames = ["operasional", "perlengkapan", "cadangan"];
+    const askDiff = Math.random() < 0.5;
+    if (askDiff) {
+      const diff = (Math.max(a, b, c) - Math.min(a, b, c)) * unit;
+      const correct = formatRupiah(diff);
+      return {
+        id: `pb-std-bagi-uang-3-${Math.random().toString(36).slice(2, 8)}`,
+        kind: "concept",
+        prompt: `Anggaran sebesar ${formatRupiah(total)} dibagi untuk pos ${posNames[0]}, ${posNames[1]}, dan ${posNames[2]} dengan perbandingan ${a} : ${b} : ${c}. Berapakah selisih antara pos terbesar dan terkecil?`,
+        subtext: "Rasio Anggaran 3 Pos",
+        options: makeFourOptions(correct, [
+          formatRupiah(diff + unit),
+          formatRupiah(Math.max(unit, diff - unit)),
+          formatRupiah(diff + unit * 2),
+          formatRupiah(Math.max(a, b, c) * unit),
+        ]),
+        correctAnswer: correct,
+        tip: `1 bagian = ${formatRupiah(total)} ÷ ${sumR} = ${formatRupiah(unit)}. Selisih = (${Math.max(a, b, c)} − ${Math.min(a, b, c)}) × ${formatRupiah(unit)} = ${correct}.`,
+      };
+    }
+    const valB = b * unit;
+    const correct = formatRupiah(valB);
+    return {
+      id: `pb-std-bagi-uang-3-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "concept",
+      prompt: `Anggaran sebesar ${formatRupiah(total)} dibagi untuk pos ${posNames[0]}, ${posNames[1]}, dan ${posNames[2]} dengan perbandingan ${a} : ${b} : ${c}. Berapakah besar anggaran untuk pos ${posNames[1]}?`,
+      subtext: "Rasio Anggaran 3 Pos",
+      options: makeFourOptions(correct, [
+        formatRupiah(a * unit),
+        formatRupiah(c * unit),
+        formatRupiah(valB + unit),
+        formatRupiah(Math.max(unit, valB - unit)),
+      ]),
+      correctAnswer: correct,
+      tip: `1 bagian = ${formatRupiah(total)} ÷ ${sumR} = ${formatRupiah(unit)}. Pos ${posNames[1]} = ${b} × ${formatRupiah(unit)} = ${correct}.`,
+    };
+  }
+
+  return null;
+}
 
 function generatePerbandinganHotsQuestion(
   topic: PerbandinganTopic = "all",
@@ -774,13 +999,217 @@ function generatePerbandinganHotsQuestion(
   if (forcedKind) {
     kind = forcedKind;
   } else if (topic === "konsep") {
-    kind = sample(["berantai3", "ubah-rasio"] as PerbandinganHotsKind[]);
+    kind = sample(["berantai3", "ubah-rasio", "rasio-uang-transfer"] as PerbandinganHotsKind[]);
   } else if (topic === "senilai") {
-    kind = sample(["campuran3", "ubah-rasio"] as PerbandinganHotsKind[]);
+    kind = sample(["campuran3", "ubah-rasio", "kerja-bersama"] as PerbandinganHotsKind[]);
   } else if (topic === "berbalik") {
-    kind = "proyek";
+    kind = sample(["proyek", "pakan-bertahap", "proyek-ganti-jam", "pipa-bocor"] as PerbandinganHotsKind[]);
   } else {
-    kind = sample(["proyek", "campuran3", "berantai3", "ubah-rasio"] as PerbandinganHotsKind[]);
+    kind = sample([
+      "proyek",
+      "campuran3",
+      "berantai3",
+      "ubah-rasio",
+      "kerja-bersama",
+      "pipa-bocor",
+      "pakan-bertahap",
+      "rasio-uang-transfer",
+      "proyek-ganti-jam",
+      "kerja-bergantian",
+    ] as PerbandinganHotsKind[]);
+  }
+
+  if (kind === "kerja-bersama") {
+    const p = sample([
+      { t1: 6, t2: 3, comb: 2 },
+      { t1: 12, t2: 4, comb: 3 },
+      { t1: 12, t2: 6, comb: 4 },
+      { t1: 15, t2: 10, comb: 6 },
+      { t1: 20, t2: 5, comb: 4 },
+      { t1: 24, t2: 8, comb: 6 },
+      { t1: 30, t2: 15, comb: 10 },
+      { t1: 30, t2: 20, comb: 12 },
+      { t1: 36, t2: 12, comb: 9 },
+      { t1: 60, t2: 20, comb: 15 },
+    ]);
+    const duo = sample(PEOPLE_DUO);
+    const correct = `${p.comb} hari`;
+    return {
+      id: `pb-hots-kerja-bersama-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `${duo[0]} dapat menyelesaikan suatu pekerjaan sendirian dalam ${p.t1} hari, sedangkan ${duo[1]} dapat menyelesaikannya dalam ${p.t2} hari. Jika keduanya bekerja bersama-sama, berapa hari pekerjaan itu selesai?`,
+      subtext: "Kerja Bersama · HOTS",
+      options: makeFourOptions(correct, [
+        `${p.comb + 1} hari`,
+        `${p.comb + 2} hari`,
+        `${Math.max(1, p.comb - 1)} hari`,
+        `${Math.round((p.t1 + p.t2) / 2)} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Laju gabungan = 1/${p.t1} + 1/${p.t2} = ${p.t1 + p.t2}/${p.t1 * p.t2}. Waktu bersama = (${p.t1} × ${p.t2}) ÷ (${p.t1} + ${p.t2}) = ${p.comb} hari.`,
+    };
+  }
+
+  if (kind === "pipa-bocor") {
+    const p = sample([
+      { fill: 4, drain: 12, net: 6 },
+      { fill: 6, drain: 12, net: 12 },
+      { fill: 6, drain: 18, net: 9 },
+      { fill: 8, drain: 24, net: 12 },
+      { fill: 10, drain: 15, net: 30 },
+      { fill: 12, drain: 20, net: 30 },
+      { fill: 12, drain: 36, net: 18 },
+      { fill: 15, drain: 60, net: 20 },
+    ]);
+    const correct = `${p.net} jam`;
+    return {
+      id: `pb-hots-pipa-bocor-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Keran pengisian dapat memenuhi sebuah tangki kosong dalam ${p.fill} jam. Namun, pipa pembuangan di dasar tangki dapat mengosongkan tangki penuh dalam ${p.drain} jam. Jika keduanya terbuka bersamaan dari keadaan kosong, berapa jam tangki akan penuh?`,
+      subtext: "Keran vs Kebocoran · HOTS",
+      options: makeFourOptions(correct, [
+        `${p.net + 3} jam`,
+        `${Math.max(1, p.net - 2)} jam`,
+        `${p.fill + p.drain} jam`,
+        `${p.drain - p.fill} jam`,
+      ]),
+      correctAnswer: correct,
+      tip: `Laju bersih = 1/${p.fill} − 1/${p.drain} = (${p.drain} − ${p.fill})/(${p.fill * p.drain}). Waktu penuh = (${p.fill} × ${p.drain}) ÷ (${p.drain} − ${p.fill}) = ${p.net} jam.`,
+    };
+  }
+
+  if (kind === "pakan-bertahap") {
+    const stock = sample(LIVESTOCK);
+    const c = sample([
+      { n1: 40, dTotal: 30, dPass: 6, delta: 8, n2: 48, dRem: 20 },
+      { n1: 30, dTotal: 25, dPass: 5, delta: -6, n2: 24, dRem: 25 },
+      { n1: 50, dTotal: 28, dPass: 4, delta: 10, n2: 60, dRem: 20 },
+      { n1: 36, dTotal: 24, dPass: 6, delta: 18, n2: 54, dRem: 12 },
+      { n1: 45, dTotal: 26, dPass: 6, delta: -9, n2: 36, dRem: 25 },
+    ]);
+    const changeText = c.delta > 0 ? `peternak membeli lagi ${c.delta} ekor` : `peternak menjual ${Math.abs(c.delta)} ekor`;
+    const remInit = c.dTotal - c.dPass;
+    const correct = `${c.dRem} hari`;
+    return {
+      id: `pb-hots-pakan-bertahap-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Persediaan ${stock.pakan} cukup untuk ${c.n1} ekor ${stock.animal} selama ${c.dTotal} hari. Setelah berjalan ${c.dPass} hari, ${changeText}. Berapa hari lagi sisa pakan tersebut akan habis?`,
+      subtext: "Stok Pakan Bertahap · HOTS",
+      options: makeFourOptions(correct, [
+        `${remInit} hari`,
+        `${c.dRem + 4} hari`,
+        `${Math.max(1, c.dRem - 3)} hari`,
+        `${c.dRem + c.dPass} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Sisa pakan awal = ${c.n1} × (${c.dTotal} − ${c.dPass}) = ${c.n1 * remInit} ekor-hari. Jumlah ternak kini = ${c.n2} ekor → sisa waktu = ${c.n1 * remInit} ÷ ${c.n2} = ${c.dRem} hari.`,
+    };
+  }
+
+  if (kind === "rasio-uang-transfer") {
+    const duo = sample(PEOPLE_DUO);
+    const sc = sample([
+      { a1: 3, b1: 2, a2: 1, b2: 1, k: 2 }, // s1=5, s2=2, lcm=10 -> 6:4 to 5:5 (delta=1 part)
+      { a1: 5, b1: 3, a2: 1, b2: 1, k: 2 }, // s1=8, s2=2, lcm=8  -> 5:3 to 4:4 (delta=1 part)
+      { a1: 7, b1: 3, a2: 3, b2: 2, k: 2 }, // s1=10,s2=5, lcm=10 -> 7:3 to 6:4 (delta=1 part)
+      { a1: 3, b1: 1, a2: 5, b2: 3, k: 2 }, // s1=4, s2=8, lcm=8  -> 6:2 to 5:3 (delta=1 part)
+      { a1: 2, b1: 1, a2: 1, b2: 1, k: 3 }, // s1=3, s2=2, lcm=6  -> 4:2 to 3:3 (delta=1 part)
+    ]);
+    const s1 = sc.a1 + sc.b1;
+    const s2 = sc.a2 + sc.b2;
+    const totalParts = lcm(s1, s2);
+    const unit = sample([50000, 100000, 150000, 200000]);
+    const total = totalParts * unit;
+    const aInit = (sc.a1 * total) / s1;
+    const aFinal = (sc.a2 * total) / s2;
+    const transfer = aInit - aFinal;
+    const correct = formatRupiah(total);
+    return {
+      id: `pb-hots-rasio-uang-transfer-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "concept",
+      prompt: `Perbandingan uang ${duo[0]} dan ${duo[1]} mula-mula ${sc.a1} : ${sc.b1}. Setelah ${duo[0]} memberikan ${formatRupiah(transfer)} kepada ${duo[1]}, perbandingan uang mereka menjadi ${sc.a2} : ${sc.b2}. Berapakah jumlah seluruh uang mereka berdua?`,
+      subtext: "Transfer Mengubah Rasio · HOTS",
+      options: makeFourOptions(correct, [
+        formatRupiah(aInit),
+        formatRupiah(total + unit * 2),
+        formatRupiah(Math.max(unit, total - unit * 2)),
+        formatRupiah(aFinal + transfer * 2),
+      ]),
+      correctAnswer: correct,
+      tip: `Jumlah uang tetap sama (${totalParts} bagian dari KPK(${s1},${s2})).\nRasio ${duo[0]} berubah dari ${sc.a1 * (totalParts / s1)} bagian menjadi ${sc.a2 * (totalParts / s2)} bagian (turun ${(aInit - aFinal) / unit} bagian = ${formatRupiah(transfer)}).\n1 bagian = ${formatRupiah(unit)} → Total = ${totalParts} × ${formatRupiah(unit)} = ${correct}.`,
+    };
+  }
+
+  if (kind === "proyek-ganti-jam") {
+    const c = sample([
+      { w1: 12, h1: 8, d1: 15, h2: 6, d2: 20, w2: 12 },
+      { w1: 15, h1: 6, d1: 16, h2: 8, d2: 15, w2: 12 },
+      { w1: 10, h1: 9, d1: 12, h2: 6, d2: 15, w2: 12 },
+      { w1: 18, h1: 6, d1: 20, h2: 9, d2: 16, w2: 15 },
+      { w1: 12, h1: 10, d1: 14, h2: 7, d2: 15, w2: 16 },
+    ]);
+    const extra = c.w2 - c.w1;
+    if (extra > 0) {
+      const correct = `${extra} orang`;
+      return {
+        id: `pb-hots-proyek-ganti-jam-${Math.random().toString(36).slice(2, 8)}`,
+        kind: "berbalik",
+        prompt: `Suatu proyek dapat selesai oleh ${c.w1} pekerja selama ${c.d1} hari dengan jam kerja ${c.h1} jam/hari. Jika proyek harus selesai dalam ${c.d2} hari dengan jam kerja ${c.h2} jam/hari, berapa tambahan pekerja yang dibutuhkan?`,
+        subtext: "Proyek 3 Variabel · HOTS",
+        options: makeFourOptions(correct, [
+          `${c.w2} orang`,
+          `${extra + 2} orang`,
+          `${Math.max(1, extra - 1)} orang`,
+          `${extra + 4} orang`,
+        ]),
+        correctAnswer: correct,
+        tip: `Total beban kerja = ${c.w1} × ${c.h1} × ${c.d1} = ${c.w1 * c.h1 * c.d1} orang-jam.\nPekerja dibutuhkan = ${c.w1 * c.h1 * c.d1} ÷ (${c.h2} × ${c.d2}) = ${c.w2} orang → tambahan = ${extra} orang.`,
+      };
+    }
+    const correct = `${c.d2} hari`;
+    return {
+      id: `pb-hots-proyek-ganti-jam-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Suatu proyek dapat selesai oleh ${c.w1} pekerja selama ${c.d1} hari dengan jam kerja ${c.h1} jam/hari. Jika pekerja diubah menjadi ${c.w2} orang dan bekerja ${c.h2} jam/hari, berapa hari proyek akan selesai?`,
+      subtext: "Proyek 3 Variabel · HOTS",
+      options: makeFourOptions(correct, [
+        `${c.d2 + 2} hari`,
+        `${Math.max(1, c.d2 - 2)} hari`,
+        `${c.d2 + 5} hari`,
+        `${c.d1} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Total beban kerja = ${c.w1 * c.h1 * c.d1} orang-jam.\nLama pengerjaan = ${c.w1 * c.h1 * c.d1} ÷ (${c.w2} × ${c.h2}) = ${c.d2} hari.`,
+    };
+  }
+
+  if (kind === "kerja-bergantian") {
+    // Terverifikasi bulat eksak: (tA - d1)/tA ÷ (1/tA + 1/tB) = dRem
+    const c = sample([
+      { tA: 12, tB: 6, d1: 6, dRem: 2, total: 8 },  // 6/12 ÷ 3/12 = 2
+      { tA: 12, tB: 4, d1: 4, dRem: 2, total: 6 },  // 8/12 ÷ 4/12 = 2
+      { tA: 15, tB: 10, d1: 5, dRem: 4, total: 9 }, // 10/15 ÷ 5/30 = 4
+      { tA: 20, tB: 5, d1: 5, dRem: 3, total: 8 },  // 15/20 ÷ 5/20 = 3
+      { tA: 24, tB: 8, d1: 8, dRem: 4, total: 12 }, // 16/24 ÷ 4/24 = 4
+      { tA: 30, tB: 15, d1: 9, dRem: 7, total: 16 },// 21/30 ÷ 3/30 = 7
+      { tA: 30, tB: 20, d1: 10, dRem: 8, total: 18 },// 20/30 ÷ 5/60 = 8
+    ]);
+    const duo = sample(PEOPLE_DUO);
+    const correct = `${c.total} hari`;
+    return {
+      id: `pb-hots-kerja-bergantian-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `${duo[0]} dapat menyelesaikan suatu proyek dalam ${c.tA} hari, sedangkan ${duo[1]} dalam ${c.tB} hari. ${duo[0]} bekerja sendirian terlebih dahulu selama ${c.d1} hari, lalu ${duo[1]} bergabung membantunya hingga selesai. Berapa hari total waktu pengerjaan proyek tersebut?`,
+      subtext: "Kerja Bergantian · HOTS",
+      options: makeFourOptions(correct, [
+        `${c.dRem} hari`,
+        `${c.total + 2} hari`,
+        `${Math.max(1, c.total - 2)} hari`,
+        `${c.total + 4} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Bagian selesai oleh ${duo[0]} = ${c.d1}/${c.tA}. Sisa = ${c.tA - c.d1}/${c.tA}.\nLaju bersama = 1/${c.tA} + 1/${c.tB} → sisa waktu = ${c.dRem} hari.\nTotal waktu = ${c.d1} + ${c.dRem} = ${c.total} hari.`,
+    };
   }
 
   if (kind === "proyek") {
@@ -1046,19 +1475,40 @@ export const PERBANDINGAN_TEMPLATE_META: {
   { id: "pb-std-konsep", difficulty: "standard", label: "Konsep Rasio 2/3 Objek" },
   { id: "pb-std-senilai", difficulty: "standard", label: "Perbandingan Senilai" },
   { id: "pb-std-berbalik", difficulty: "standard", label: "Perbandingan Berbalik Nilai" },
+  { id: "pb-std-skala-peta", difficulty: "standard", label: "Skala Peta ↔ Jarak Sebenarnya" },
+  { id: "pb-std-denah-luas", difficulty: "standard", label: "Skala Denah → Luas Sebenarnya" },
+  { id: "pb-std-bbm-jarak", difficulty: "standard", label: "Senilai: Konsumsi BBM & Jarak" },
+  { id: "pb-std-produksi-mesin", difficulty: "standard", label: "Senilai: Unit Produksi & Waktu" },
+  { id: "pb-std-pakan-ternak", difficulty: "standard", label: "Berbalik Nilai: Stok Pakan Ternak" },
+  { id: "pb-std-pekerja-hari", difficulty: "standard", label: "Berbalik Nilai: Tambahan Pekerja" },
+  { id: "pb-std-bagi-uang-3", difficulty: "standard", label: "Pembagian Anggaran Rasio 3 Pos" },
   { id: "pb-hots-proyek", difficulty: "hots", label: "Proyek Terhenti (Tambahan Pekerja)" },
   { id: "pb-hots-campuran3", difficulty: "hots", label: "Perbandingan Gabungan 3 Variabel" },
   { id: "pb-hots-berantai3", difficulty: "hots", label: "Rasio Berantai 3 Objek Beda Skala" },
   { id: "pb-hots-ubah-rasio", difficulty: "hots", label: "Perubahan Rasio Anggota" },
+  { id: "pb-hots-kerja-bersama", difficulty: "hots", label: "Kerja Bersama 2 Orang/Mesin" },
+  { id: "pb-hots-pipa-bocor", difficulty: "hots", label: "Keran Isi vs Pipa Bocor" },
+  { id: "pb-hots-pakan-bertahap", difficulty: "hots", label: "Stok Pakan Bertahap (Ternak Berubah)" },
+  { id: "pb-hots-rasio-uang-transfer", difficulty: "hots", label: "Transfer Uang Mengubah Rasio" },
+  { id: "pb-hots-proyek-ganti-jam", difficulty: "hots", label: "Proyek 3 Variabel (Jam/Hari)" },
+  { id: "pb-hots-kerja-bergantian", difficulty: "hots", label: "Kerja Bergantian (A lalu A+B)" },
 ];
 
 export function generatePerbandinganByTemplateId(templateId: string): GameQuestion | null {
   if (templateId === "pb-std-konsep") return generatePerbandinganQuestion("konsep", "dasar");
   if (templateId === "pb-std-senilai") return generatePerbandinganQuestion("senilai", "dasar");
   if (templateId === "pb-std-berbalik") return generatePerbandinganQuestion("berbalik", "dasar");
+  const extraStd = generatePerbandinganStdExtra(templateId);
+  if (extraStd) return extraStd;
   if (templateId === "pb-hots-proyek") return generatePerbandinganHotsQuestion("all", "proyek");
   if (templateId === "pb-hots-campuran3") return generatePerbandinganHotsQuestion("all", "campuran3");
   if (templateId === "pb-hots-berantai3") return generatePerbandinganHotsQuestion("all", "berantai3");
   if (templateId === "pb-hots-ubah-rasio") return generatePerbandinganHotsQuestion("all", "ubah-rasio");
+  if (templateId === "pb-hots-kerja-bersama") return generatePerbandinganHotsQuestion("all", "kerja-bersama");
+  if (templateId === "pb-hots-pipa-bocor") return generatePerbandinganHotsQuestion("all", "pipa-bocor");
+  if (templateId === "pb-hots-pakan-bertahap") return generatePerbandinganHotsQuestion("all", "pakan-bertahap");
+  if (templateId === "pb-hots-rasio-uang-transfer") return generatePerbandinganHotsQuestion("all", "rasio-uang-transfer");
+  if (templateId === "pb-hots-proyek-ganti-jam") return generatePerbandinganHotsQuestion("all", "proyek-ganti-jam");
+  if (templateId === "pb-hots-kerja-bergantian") return generatePerbandinganHotsQuestion("all", "kerja-bergantian");
   return null;
 }

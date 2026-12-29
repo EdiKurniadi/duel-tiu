@@ -216,6 +216,57 @@ const STANDARD_TEMPLATES: UmurTemplate[] = [
       };
     },
   },
+  {
+    id: "umr-std-tahun-lahir",
+    generate: () => {
+      const [n1, n2] = distinctNames(2);
+      const yearA = randInt(1988, 2002);
+      const diff = randInt(3, 9);
+      const targetYear = pick([2025, 2026, 2027, 2028, 2030]);
+      const ageA = targetYear - yearA;
+      const bIsYounger = Math.random() < 0.5;
+      const ageB = bIsYounger ? ageA - diff : ageA + diff;
+      const relText = bIsYounger ? `${diff} tahun lebih muda` : `${diff} tahun lebih tua`;
+      const sum = ageA + ageB;
+      const { options, correctKey } = buildCleanNumericOptions(
+        sum, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-std-tahun-lahir",
+        topicLabel: "Umur · Tahun Kelahiran",
+        prompt: `${n1} lahir pada tahun ${yearA}. ${n2} ${relText} daripada ${n1}. Berapakah jumlah umur keduanya pada tahun ${targetYear}?`,
+        options,
+        correctKey,
+        explanation: `Tahun ${targetYear}: umur ${n1} = ${targetYear} − ${yearA} = ${ageA} tahun, umur ${n2} = ${ageB} tahun. Jumlah = ${ageA} + ${ageB} = ${sum} tahun.`,
+      };
+    },
+  },
+  {
+    id: "umr-std-selisih-rasio-lalu",
+    generate: () => {
+      const [n1, n2] = distinctNames(2);
+      const [a, b] = pick([[2, 3], [2, 5], [3, 5], [3, 4], [4, 7]]);
+      const mult = randInt(3, 7);
+      const k = randInt(2, 6);
+      const diff = (b - a) * mult;
+      const aNow = a * mult + k;
+      const bNow = b * mult + k;
+      const askOlder = Math.random() < 0.5;
+      const ans = askOlder ? bNow : aNow;
+      const who = askOlder ? n2 : n1;
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-k, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-std-selisih-rasio-lalu",
+        topicLabel: "Umur · Rasio Lalu & Selisih",
+        prompt: `${k} tahun yang lalu, perbandingan umur ${n1} dan ${n2} adalah ${a} : ${b}. Jika selisih umur mereka sekarang adalah ${diff} tahun, berapakah umur ${who} sekarang?`,
+        options,
+        correctKey,
+        explanation: `Selisih rasio = ${b} − ${a} = ${b - a} bagian = ${diff} tahun → 1 bagian = ${mult} tahun. Umur ${k} tahun lalu: ${n1} = ${a * mult}, ${n2} = ${b * mult}. Umur ${who} sekarang = ${ans} tahun.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -406,6 +457,106 @@ const HOTS_TEMPLATES: UmurTemplate[] = [
         options,
         correctKey,
         explanation: `Jumlah umur sekarang = ${sumAgo} + 3(${ago}) = ${fatherNow + motherNow + childNow}. Misal anak = x, ayah = ${mult}x, ibu = ${mult}x − ${diffFM} → ${2 * mult + 1}x − ${diffFM} = ${fatherNow + motherNow + childNow} → x = ${childNow}, ayah = ${fatherNow}, ibu = ${motherNow}. ${fut} tahun lagi umur ${who} = ${ans} tahun.`,
+      };
+    },
+  },
+  {
+    id: "umr-hots-saat-lahir",
+    generate: () => {
+      const [n1, n2] = distinctNames(2);
+      const bNow = randInt(16, 28);
+      const diff = randInt(4, Math.min(12, bNow - 4));
+      const aNow = bNow + diff;
+      const bThen = bNow - diff;
+      const fut = pick([0, 3, 5]);
+      const ans = bNow + fut;
+      const askText = fut === 0 ? `berapakah umur ${n2} sekarang?` : `berapakah umur ${n2} ${fut} tahun lagi?`;
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-hots-saat-lahir",
+        topicLabel: "Umur · Refleksi Dua Periode",
+        prompt: `Saat ini umur ${n1} adalah ${aNow} tahun. Ketika umur ${n1} sama dengan umur ${n2} sekarang, umur ${n2} saat itu adalah ${bThen} tahun. ${askText.charAt(0).toUpperCase()}${askText.slice(1)}`,
+        options,
+        correctKey,
+        explanation: `Selisih umur selalu tetap: ${aNow} − B = B − ${bThen} → 2B = ${aNow + bThen} → umur ${n2} sekarang = ${bNow} tahun${fut > 0 ? `. ${fut} tahun lagi = ${ans} tahun` : ""}.`,
+      };
+    },
+  },
+  {
+    id: "umr-hots-perbandingan-kuadrat",
+    generate: () => {
+      const [n1, n2] = distinctNames(2);
+      const b = randInt(10, 20);
+      const diff = randInt(2, 8);
+      const a = b + diff;
+      const prod = a * b;
+      const sum = a + b;
+      const { options, correctKey } = buildCleanNumericOptions(
+        sum, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-hots-perbandingan-kuadrat",
+        topicLabel: "Umur · Hasil Kali & Selisih",
+        prompt: `${n1} ${diff} tahun lebih tua daripada ${n2}. Jika hasil kali umur keduanya saat ini adalah ${prod}, berapakah jumlah umur mereka berdua?`,
+        options,
+        correctKey,
+        explanation: `Cari dua bilangan berselisih ${diff} yang hasil kalinya ${prod}: yaitu ${a} dan ${b} (${a} × ${b} = ${prod}). Jumlah umur = ${a} + ${b} = ${sum} tahun.`,
+      };
+    },
+  },
+  {
+    id: "umr-hots-kelompok-masuk-keluar",
+    generate: () => {
+      const n = pick([5, 7, 9]); // n+1 genap agar total 2 orang baru mudah genap
+      const avg = randInt(22, 30);
+      const deltaAvg = pick([1, 2, -1]);
+      const newAvg = avg + deltaAvg;
+      const totalOld = n * avg;
+      const totalNew = (n + 1) * newAvg; // 1 keluar, 2 masuk => n + 1 anggota
+      const outAge = randInt(20, 28);
+      let twoNewSum = totalNew - (totalOld - outAge);
+      // Pastikan genap agar rata-rata 2 anggota baru bulat bersih
+      const adjOut = twoNewSum % 2 === 0 ? outAge : outAge + 1;
+      twoNewSum = totalNew - (totalOld - adjOut);
+      const ans = twoNewSum / 2;
+      const changeWord = newAvg > avg ? "naik" : "turun";
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-hots-kelompok-masuk-keluar",
+        topicLabel: "Umur · Rata-rata Masuk & Keluar",
+        prompt: `Rata-rata umur ${n} anggota tim adalah ${avg} tahun. Seorang anggota berumur ${adjOut} tahun keluar dan digantikan oleh 2 anggota baru sehingga rata-rata tim (kini ${n + 1} orang) ${changeWord} menjadi ${newAvg} tahun. Berapakah rata-rata umur 2 anggota baru tersebut?`,
+        options,
+        correctKey,
+        explanation: `Total awal = ${n} × ${avg} = ${totalOld}. Total akhir = ${n + 1} × ${newAvg} = ${totalNew}. Jumlah umur 2 anggota baru = ${totalNew} − (${totalOld} − ${adjOut}) = ${twoNewSum} → rata-rata = ${ans} tahun.`,
+      };
+    },
+  },
+  {
+    id: "umr-hots-rasio-tiga-dua-waktu",
+    generate: () => {
+      const [n1, n2, n3] = distinctNames(3);
+      const [r1, r2, r3] = pick([[2, 3, 5], [1, 2, 4], [2, 3, 4], [1, 3, 5], [2, 4, 5]]);
+      const mult = randInt(3, 6);
+      const tFut = randInt(3, 7);
+      const sumNow = (r1 + r2 + r3) * mult;
+      const sumFut = sumNow + 3 * tFut;
+      const askPast = randInt(2, Math.min(4, r1 * mult - 1));
+      const aFut = r2 * mult;
+      const ans = aFut - askPast;
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-hots-rasio-tiga-dua-waktu",
+        topicLabel: "Umur · Rasio 3 Orang Lintas Waktu",
+        prompt: `Perbandingan umur ${n1} : ${n2} : ${n3} saat ini adalah ${r1} : ${r2} : ${r3}. Jika ${tFut} tahun yang akan datang jumlah umur ketiganya menjadi ${sumFut} tahun, berapakah umur ${n2} ${askPast} tahun yang lalu?`,
+        options,
+        correctKey,
+        explanation: `Jumlah umur sekarang = ${sumFut} − 3(${tFut}) = ${sumNow} tahun. Total rasio = ${r1 + r2 + r3} → 1 bagian = ${mult} tahun. Umur ${n2} sekarang = ${aFut} tahun, sehingga ${askPast} tahun lalu = ${ans} tahun.`,
       };
     },
   },

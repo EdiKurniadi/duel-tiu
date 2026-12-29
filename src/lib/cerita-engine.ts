@@ -2,9 +2,11 @@ import {
   buildCleanNumericOptions,
   buildFourOptions,
   formatIdNumber,
+  lcm,
   pick,
   pickTemplate,
   randInt,
+  shuffle,
   simplifyFraction,
   type ProceduralQuestionBase,
 } from "./seeded-rng";
@@ -222,6 +224,60 @@ const STANDARD_TEMPLATES: CeritaTemplate[] = [
       };
     },
   },
+  {
+    id: "crt-std-median-modus",
+    generate: () => {
+      const count = pick([7, 9]);
+      const base = randInt(68, 78);
+      const sorted = Array.from({ length: count }, (_, i) => base + i * 2 + randInt(0, 1));
+      const shuffledScores = shuffle(sorted);
+      const askMedian = Math.random() < 0.6;
+      if (askMedian) {
+        const median = sorted[Math.floor(count / 2)];
+        const { options, correctKey } = buildCleanNumericOptions(
+          median, [-4, -3, -2, -1, 1, 2, 3, 4], (x) => `${x}`
+        );
+        return {
+          templateId: "crt-std-median-modus",
+          topicLabel: "Statistika · Median Data",
+          prompt: `Diketahui nilai latihan ${count} peserta sebagai berikut: ${shuffledScores.join(", ")}. Berapakah median dari data tersebut?`,
+          options,
+          correctKey,
+          explanation: `Urutkan data: ${sorted.join(", ")}. Nilai tengah (data ke-${Math.floor(count / 2) + 1}) adalah ${median}.`,
+        };
+      }
+      const range = sorted[sorted.length - 1] - sorted[0];
+      const { options, correctKey } = buildCleanNumericOptions(
+        range, [-5, -3, -2, 2, 3, 5], (x) => `${x}`
+      );
+      return {
+        templateId: "crt-std-median-modus",
+        topicLabel: "Statistika · Jangkauan Data",
+        prompt: `Diketahui data skor kuis ${count} peserta: ${shuffledScores.join(", ")}. Berapakah jangkauan (selisih nilai terbesar dan terkecil) data tersebut?`,
+        options,
+        correctKey,
+        explanation: `Nilai tertinggi = ${sorted[sorted.length - 1]}, terendah = ${sorted[0]}. Jangkauan = ${sorted[sorted.length - 1]} − ${sorted[0]} = ${range}.`,
+      };
+    },
+  },
+  {
+    id: "crt-std-kpk-jadwal",
+    generate: () => {
+      const [a, b] = pick([[4, 6], [6, 8], [4, 5], [5, 6], [6, 9], [6, 10], [8, 12], [9, 12]]);
+      const period = lcm(a, b);
+      const { options, correctKey } = buildCleanNumericOptions(
+        period, [-6, -4, -2, 2, 4, 6, 8], (x) => `${x} hari lagi`
+      );
+      return {
+        templateId: "crt-std-kpk-jadwal",
+        topicLabel: "Logika Bilangan · KPK Jadwal",
+        prompt: `Andi berlatih renang setiap ${a} hari sekali, sedangkan Budi berlatih setiap ${b} hari sekali. Jika hari ini mereka berlatih bersama, berapa hari lagi mereka akan berlatih bersama kembali?`,
+        options,
+        correctKey,
+        explanation: `Gunakan KPK(${a}, ${b}) = ${period}. Jadi mereka berlatih bersama lagi ${period} hari dari sekarang.`,
+      };
+    },
+  },
 ];
 
 function factorial(n: number): number {
@@ -386,6 +442,148 @@ const HOTS_TEMPLATES: CeritaTemplate[] = [
         options,
         correctKey,
         explanation: `Total awal = ${n} × ${avg1} = ${n * avg1}. Total baru = ${n + 2} × ${avg2} = ${(n + 2) * avg2}. Jumlah nilai 2 peserta = ${sum2}, sehingga rata-ratanya = ${sum2} / 2 = ${ans}.`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-diagram-venn",
+    generate: () => {
+      const both = randInt(8, 18);
+      const onlyA = randInt(10, 22);
+      const onlyB = randInt(10, 22);
+      const none = randInt(3, 10);
+      const total = both + onlyA + onlyB + none;
+      const nA = both + onlyA;
+      const nB = both + onlyB;
+      const askBoth = Math.random() < 0.6;
+      const ans = askBoth ? both : onlyA;
+      const promptEnd = askBoth
+        ? "Berapa orang yang menyukai kedua cabang olahraga tersebut?"
+        : "Berapa orang yang hanya menyukai futsal saja?";
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-6, -4, -2, 2, 4, 6], (x) => `${x} orang`
+      );
+      return {
+        templateId: "crt-hots-diagram-venn",
+        topicLabel: "Himpunan · Diagram Venn",
+        prompt: `Dari ${total} pegawai yang disurvei, ${nA} orang menyukai futsal, ${nB} orang menyukai bulu tangkis, dan ${none} orang tidak menyukai keduanya. ${promptEnd}`,
+        options,
+        correctKey,
+        explanation: `Yang menyukai minimal satu = ${total} − ${none} = ${total - none}. Suka keduanya = ${nA} + ${nB} − ${total - none} = ${both} orang${askBoth ? "" : `. Hanya futsal = ${nA} − ${both} = ${onlyA} orang`}.`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-permutasi-siklis",
+    generate: () => {
+      const n = pick([5, 6, 7]);
+      const ans = 2 * factorial(n - 2);
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans,
+        [factorial(n - 2) - ans, factorial(n - 1) - ans, -12, 24, 48].filter((d) => d !== 0),
+        (x) => `${formatIdNumber(x)} cara`
+      );
+      return {
+        templateId: "crt-hots-permutasi-siklis",
+        topicLabel: "Kombinatorika · Permutasi Siklis",
+        prompt: `${n} orang peserta rapat akan duduk mengelilingi sebuah meja bundar. Jika 2 orang tertentu wajib duduk berdampingan, berapa banyak susunan tempat duduk berbeda yang mungkin terjadi?`,
+        options,
+        correctKey,
+        explanation: `Gabungkan 2 orang yang berdampingan sebagai 1 blok → ada ${n - 1} objek melingkar: (${n - 1} − 1)! = ${n - 2}! = ${formatIdNumber(factorial(n - 2))}. Posisi di dalam blok dapat bertukar (2! = 2). Total = 2 × ${formatIdNumber(factorial(n - 2))} = ${formatIdNumber(ans)} cara.`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-peluang-komplemen",
+    generate: () => {
+      const red = randInt(2, 4);
+      const blue = randInt(3, 5);
+      const total = red + blue;
+      const totalPairs = nCr(total, 2);
+      const noRedPairs = nCr(blue, 2);
+      const [num, den] = simplifyFraction(totalPairs - noRedPairs, totalPairs);
+      const correct = `$\\frac{${num}}{${den}}$`;
+      const [cNum, cDen] = simplifyFraction(noRedPairs, totalPairs);
+      const { options, correctKey } = buildFourOptions(correct, [
+        `$\\frac{${cNum}}{${cDen}}$`,
+        `$\\frac{${Math.max(1, num - 1)}}{${den}}$`,
+        `$\\frac{${Math.min(den - 1, num + 1)}}{${den}}$`,
+        `$\\frac{${red}}{${total}}$`,
+      ]);
+      return {
+        templateId: "crt-hots-peluang-komplemen",
+        topicLabel: "Peluang · Aturan Komplemen",
+        prompt: `Sebuah kotak berisi ${red} bola merah dan ${blue} bola biru. Jika diambil 2 bola sekaligus secara acak, berapakah peluang terambilnya paling sedikit 1 bola merah?`,
+        options,
+        correctKey,
+        explanation: `Gunakan komplemen: P(tidak ada merah) = C(${blue},2)/C(${total},2) = ${noRedPairs}/${totalPairs}. Maka P(minimal 1 merah) = 1 − ${noRedPairs}/${totalPairs} = ${totalPairs - noRedPairs}/${totalPairs} = ${correct}.`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-geometri-arsir",
+    generate: () => {
+      if (Math.random() < 0.5) {
+        const p = randInt(10, 18);
+        const l = randInt(6, 12);
+        const w = pick([1, 2]);
+        const outerArea = (p + 2 * w) * (l + 2 * w);
+        const innerArea = p * l;
+        const pathArea = outerArea - innerArea;
+        const { options, correctKey } = buildCleanNumericOptions(
+          pathArea, [-16, -12, -8, 8, 12, 16], (x) => `${formatIdNumber(x)} m²`
+        );
+        return {
+          templateId: "crt-hots-geometri-arsir",
+          topicLabel: "Geometri · Luas Jalan Setapak",
+          prompt: `Sebuah taman berbentuk persegi panjang berukuran ${p} m × ${l} m dikelilingi jalan setapak selebar ${w} m di sekeliling bagian luarnya. Berapakah luas jalan setapak tersebut?`,
+          options,
+          correctKey,
+          explanation: `Ukuran luar = (${p}+${2 * w}) × (${l}+${2 * w}) = ${p + 2 * w} × ${l + 2 * w} = ${outerArea} m². Luas jalan = ${outerArea} − ${innerArea} = ${pathArea} m².`,
+        };
+      }
+      const s = pick([14, 28]);
+      const r = s / 2;
+      const sqArea = s * s;
+      const circArea = Math.round((22 * r * r) / 7);
+      const shaded = sqArea - circArea;
+      const { options, correctKey } = buildCleanNumericOptions(
+        shaded, [-28, -14, -7, 7, 14, 28], (x) => `${formatIdNumber(x)} cm²`
+      );
+      return {
+        templateId: "crt-hots-geometri-arsir",
+        topicLabel: "Geometri · Daerah Diarsir",
+        prompt: `Sebuah lingkaran menyinggung keempat sisi dalam sebuah persegi yang memiliki panjang sisi ${s} cm. Berapakah luas daerah di dalam persegi namun di luar lingkaran? ($\\pi = \\frac{22}{7}$)`,
+        options,
+        correctKey,
+        explanation: `Luas persegi = ${s}² = ${sqArea} cm². Jari-jari lingkaran r = ${r} cm → Luas lingkaran = $\\frac{22}{7} \\times ${r}^2 = ${circArea}$ cm². Luas arsir = ${sqArea} − ${circArea} = ${shaded} cm².`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-debit-tandon",
+    generate: () => {
+      const c = pick([
+        { p: 100, l: 60, t: 50, rIn: 20, rOut: 5 },  // 300 L / 15 = 20 mnt
+        { p: 120, l: 50, t: 60, rIn: 24, rOut: 6 },  // 360 L / 18 = 20 mnt
+        { p: 100, l: 80, t: 60, rIn: 22, rOut: 6 },  // 480 L / 16 = 30 mnt
+        { p: 120, l: 60, t: 50, rIn: 18, rOut: 6 },  // 360 L / 12 = 30 mnt
+        { p: 100, l: 50, t: 60, rIn: 15, rOut: 5 },  // 300 L / 10 = 30 mnt
+        { p: 80, l: 50, t: 60, rIn: 20, rOut: 4 },   // 240 L / 16 = 15 mnt
+      ]);
+      const volL = (c.p * c.l * c.t) / 1000;
+      const netRate = c.rIn - c.rOut;
+      const mins = volL / netRate;
+      const { options, correctKey } = buildCleanNumericOptions(
+        mins, [-8, -5, -3, 3, 5, 8], (x) => `${x} menit`
+      );
+      return {
+        templateId: "crt-hots-debit-tandon",
+        topicLabel: "Geometri & Debit · Tandon Bocor",
+        prompt: `Sebuah bak mandi berbentuk balok berukuran ${c.p} cm × ${c.l} cm × ${c.t} cm diisi air dari keran berdebit ${c.rIn} liter/menit. Ternyata ada kebocoran di dasarnya sebesar ${c.rOut} liter/menit. Berapa menit waktu untuk memenuhi bak dari keadaan kosong?`,
+        options,
+        correctKey,
+        explanation: `Volume = (${c.p}×${c.l}×${c.t}) ÷ 1.000 = ${volL} liter. Debit bersih = ${c.rIn} − ${c.rOut} = ${netRate} liter/menit. Waktu = ${volL} ÷ ${netRate} = ${mins} menit.`,
       };
     },
   },

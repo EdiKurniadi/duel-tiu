@@ -1314,4 +1314,245 @@ export const HOTS_TEMPLATES: FiguralTemplateDef[] = [
       };
     },
   },
+
+  // 16. Analogi HOTS: Rotasi 90° + Inversi Warna Kisi 3×3
+  {
+    id: "hots-ana-compound-mirror-rot",
+    category: "analogi",
+    level: "hots",
+    generate() {
+      const rotCW = (g: number[][]): number[][] =>
+        [0, 1, 2].map((r) => [0, 1, 2].map((c) => g[2 - c][r]));
+      const rotCCW = (g: number[][]): number[][] =>
+        [0, 1, 2].map((r) => [0, 1, 2].map((c) => g[c][2 - r]));
+      const inv = (g: number[][]): number[][] => g.map((row) => row.map((v) => (v ? 0 : 1)));
+      const randAsym = (): number[][] => {
+        for (let t = 0; t < 20; t++) {
+          const g = [0, 1, 2].map(() => [0, 1, 2].map(() => (Math.random() < 0.45 ? 1 : 0)));
+          const r1 = rotCW(g);
+          const same = g.every((row, ri) => row.every((v, ci) => v === r1[ri][ci]));
+          if (!same) return g;
+        }
+        return [[1, 1, 0], [0, 1, 0], [0, 0, 0]];
+      };
+
+      const useCW = pick([true, false]);
+      const transform = (g: number[][]) => inv(useCW ? rotCW(g) : rotCCW(g));
+
+      const pG = randAsym();
+      const qG = transform(pG);
+      const rG = randAsym();
+      const sG = transform(rG);
+
+      const P: FiguralTileSpec = { kind: "grid-3x3", cells: pG };
+      const Q: FiguralTileSpec = { kind: "grid-3x3", cells: qG };
+      const R: FiguralTileSpec = { kind: "grid-3x3", cells: rG };
+      const S: FiguralTileSpec = { kind: "grid-3x3", cells: sG };
+
+      const { options, answer } = buildOptions(
+        S,
+        [
+          { kind: "grid-3x3", cells: useCW ? rotCW(rG) : rotCCW(rG) }, // tanpa inversi
+          { kind: "grid-3x3", cells: inv(useCW ? rotCCW(rG) : rotCW(rG)) }, // arah putar salah
+          { kind: "grid-3x3", cells: inv(rG) }, // hanya inversi
+          { kind: "grid-3x3", cells: rotCW(rotCW(rG)) },
+        ],
+        () => ({ kind: "grid-3x3", cells: randAsym() })
+      );
+
+      return {
+        templateId: "hots-ana-compound-mirror-rot",
+        category: "analogi",
+        level: "hots",
+        title: "Rotasi 90° & Inversi Polaritas",
+        prompt: "Amati gabungan transformasi rotasi dan pembalikan warna kisi dari P ke Q, lalu terapkan pada R.",
+        stimulus: { layout: "analogy", p: P, q: Q, r: R },
+        options,
+        answer,
+        hint: "Putar kisi 90° lalu balik setiap sel hitam ↔ putih.",
+        explanation: `Transformasi P → Q adalah rotasi ${useCW ? "90° searah jarum jam (CW)" : "90° berlawanan jarum jam (CCW)"} diikuti inversi seluruh warna sel (Kunci: ${answer}).`,
+        animation: {
+          title: "Rotasi + Inversi",
+          frames: [
+            { caption: `Langkah 1: Putar R ${useCW ? "90° CW" : "90° CCW"}`, tiles: [R, { kind: "grid-3x3", cells: useCW ? rotCW(rG) : rotCCW(rG), highlight: "blue" }], operators: ["→"], labels: ["R", "Putar"] },
+            { caption: `Langkah 2: Balik hitam ↔ putih (Kunci: ${answer})`, tiles: [{ kind: "grid-3x3", cells: useCW ? rotCW(rG) : rotCCW(rG) }, { ...S, highlight: "emerald" }], operators: ["→"], labels: ["Putar", "Hasil"] },
+          ],
+        },
+      };
+    },
+  },
+
+  // 17. Serial HOTS: Dual Hands Berlawanan Kecepatan + Toggle Warna Pusat
+  {
+    id: "hots-ser-dual-orbit-parity",
+    category: "serial",
+    level: "hots",
+    generate() {
+      const bStart = pick([0, 45, 90, 135, 180]);
+      const rStart = pick([0, 90, 180, 270]);
+      const bStep = pick([45, 90]);
+      const rStep = pick([-90, -135]);
+      const startTone = pick(["white", "black"] as const);
+
+      const states: { blackDeg: number; redDeg: number; centerTone: "white" | "black" }[] = [];
+      let tone: "white" | "black" = startTone;
+      for (let i = 0; i <= 5; i++) {
+        const b = mod(bStart + i * bStep, 360);
+        const r = mod(rStart + i * rStep, 360);
+        if (i > 0 && (i % 2 === 0 || b === r)) {
+          tone = tone === "white" ? "black" : "white";
+        }
+        states.push({ blackDeg: b, redDeg: r, centerTone: tone });
+      }
+
+      const frames: FiguralTileSpec[] = states.slice(0, 5).map((s) => ({ kind: "dual-hands", ...s }));
+      const ans = states[5];
+      const correct: FiguralTileSpec = { kind: "dual-hands", ...ans };
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "dual-hands", blackDeg: ans.blackDeg, redDeg: ans.redDeg, centerTone: ans.centerTone === "white" ? "black" : "white" },
+          { kind: "dual-hands", blackDeg: mod(ans.blackDeg + bStep, 360), redDeg: ans.redDeg, centerTone: ans.centerTone },
+          { kind: "dual-hands", blackDeg: ans.blackDeg, redDeg: mod(ans.redDeg - rStep, 360), centerTone: ans.centerTone },
+          { kind: "dual-hands", blackDeg: mod(ans.blackDeg + 45, 360), redDeg: mod(ans.redDeg + 45, 360), centerTone: ans.centerTone },
+        ],
+        () => ({ kind: "dual-hands", blackDeg: pick([0, 45, 90, 135, 180, 225, 270, 315]), redDeg: pick([0, 45, 90, 135, 180, 225, 270, 315]), centerTone: pick(["white", "black"] as const) })
+      );
+
+      return {
+        templateId: "hots-ser-dual-orbit-parity",
+        category: "serial",
+        level: "hots",
+        title: "Dua Jarum Berlawanan & Paritas Pusat",
+        prompt: "Lacak arah jarum hitam, jarum merah, dan warna titik tengah untuk menentukan gambar ke-6.",
+        stimulus: { layout: "serial", frames, askLabel: "6" },
+        options,
+        answer,
+        hint: `Jarum hitam +${bStep}° CW, jarum merah ${rStep}° CCW; titik tengah berganti warna pada langkah genap atau saat kedua jarum berimpit.`,
+        explanation: `Pada langkah ke-6: jarum hitam di ${ans.blackDeg}°, jarum merah di ${ans.redDeg}°, pusat ${ans.centerTone === "black" ? "hitam" : "putih"} (Kunci: ${answer}).`,
+        animation: {
+          title: "Evolusi Dual Hands & Polaritas",
+          frames: states.map((s, idx) => ({
+            caption: `Langkah ${idx + 1}: H=${s.blackDeg}°, M=${s.redDeg}°${idx === 5 ? ` (Kunci: ${answer})` : ""}`,
+            tiles: [{ kind: "dual-hands", ...s, highlight: idx === 5 ? "emerald" : "blue" }],
+            labels: [`Langkah ${idx + 1}`],
+          })),
+        },
+      };
+    },
+  },
+
+  // 18. Matriks HOTS: Aturan Baris & Kolom Simultan (corner-arrow)
+  {
+    id: "hots-mat-row-col-rule",
+    category: "matriks",
+    level: "hots",
+    generate() {
+      const c0 = randInt(0, 3);
+      const d0 = pick([0, 90, 180, 270]);
+      const colRot = pick([90, -90]);
+      const rowCorner = pick([1, -1]);
+
+      const cellAt = (r: number, c: number): FiguralTileSpec => ({
+        kind: "corner-arrow",
+        corner: mod(c0 + r * rowCorner + c, 4),
+        deg: mod(d0 + c * colRot + r * 90, 360),
+      });
+
+      const cells = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => cellAt(r, c)));
+      const ansC = mod(c0 + 2 * rowCorner + 2, 4);
+      const ansD = mod(d0 + 2 * colRot + 180, 360);
+      const correct: FiguralTileSpec = { kind: "corner-arrow", corner: ansC, deg: ansD };
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "corner-arrow", corner: mod(ansC + 1, 4), deg: ansD },
+          { kind: "corner-arrow", corner: ansC, deg: mod(ansD + 90, 360) },
+          { kind: "corner-arrow", corner: mod(ansC + 2, 4), deg: ansD },
+          { kind: "corner-arrow", corner: ansC, deg: mod(ansD + 180, 360) },
+        ],
+        () => ({ kind: "corner-arrow", corner: randInt(0, 3), deg: pick([0, 90, 180, 270]) })
+      );
+
+      return {
+        templateId: "hots-mat-row-col-rule",
+        category: "matriks",
+        level: "hots",
+        title: "Aturan Baris & Kolom Simultan",
+        prompt: "Amati perubahan titik sudut dan sudut panah ke kanan maupun ke bawah untuk mengisi sel ke-9.",
+        stimulus: { layout: "matrix", cells: [...cells.slice(0, 8), null] },
+        options,
+        answer,
+        hint: "Ke kanan: titik sudut +1 CW dan panah berputar tetap; ke bawah: titik sudut dan panah ikut bergeser konstan.",
+        explanation: `Pada sel (3,3): titik sudut berada di posisi ${ansC + 1} dengan arah panah ${ansD}° (Kunci: ${answer}).`,
+        animation: {
+          title: "Sintesis Baris × Kolom",
+          frames: [
+            { caption: "Baris 3 ke kanan", tiles: [cells[6], cells[7]], operators: ["→"], labels: ["(3,1)", "(3,2)"] },
+            { caption: `Lengkapi (3,3) (Kunci: ${answer})`, tiles: [cells[7], { ...correct, highlight: "emerald" }], operators: ["→"], labels: ["(3,2)", "(3,3)"] },
+          ],
+        },
+      };
+    },
+  },
+
+  // 19. Matriks HOTS: XNOR Kisi 3×3 + Rotasi 90° di Kolom 3
+  {
+    id: "hots-mat-symmetry-cancel",
+    category: "matriks",
+    level: "hots",
+    generate() {
+      const randG = () => [0, 1, 2].map(() => [0, 1, 2].map(() => (Math.random() < 0.5 ? 1 : 0)));
+      const xnor = (a: number[][], b: number[][]) =>
+        a.map((row, r) => row.map((v, c) => (v === b[r][c] ? 1 : 0)));
+      const rotCW = (g: number[][]): number[][] =>
+        [0, 1, 2].map((r) => [0, 1, 2].map((c) => g[2 - c][r]));
+
+      const rows = [0, 1, 2].map(() => {
+        const g1 = randG();
+        const g2 = randG();
+        const g3 = rotCW(xnor(g1, g2));
+        return [g1, g2, g3];
+      });
+
+      const cells: FiguralTileSpec[] = rows.flat().map((g) => ({ kind: "grid-3x3", cells: g }));
+      const rawXnor = xnor(rows[2][0], rows[2][1]);
+      const ansG = rows[2][2];
+      const correct: FiguralTileSpec = { kind: "grid-3x3", cells: ansG };
+      const inv = (g: number[][]) => g.map((row) => row.map((v) => (v ? 0 : 1)));
+
+      const { options, answer } = buildOptions(
+        correct,
+        [
+          { kind: "grid-3x3", cells: rawXnor }, // lupa rotasi
+          { kind: "grid-3x3", cells: inv(ansG) }, // pakai XOR bukannya XNOR
+          { kind: "grid-3x3", cells: rotCW(rotCW(rawXnor)) },
+          { kind: "grid-3x3", cells: rows[2][0] },
+        ],
+        () => ({ kind: "grid-3x3", cells: randG() })
+      );
+
+      return {
+        templateId: "hots-mat-symmetry-cancel",
+        category: "matriks",
+        level: "hots",
+        title: "XNOR Kisi & Rotasi Kolom 3",
+        prompt: "Kolom 1 dan Kolom 2 membentuk Kolom 3 melalui operasi logika kesamaan (XNOR) lalu diputar 90° CW. Lengkapi sel ke-9.",
+        stimulus: { layout: "matrix", cells: [...cells.slice(0, 8), null] },
+        options,
+        answer,
+        hint: "Tandai hitam bila sel Kol 1 & Kol 2 SAMA (keduanya putih atau keduanya hitam), lalu putar hasilnya 90° searah jarum jam.",
+        explanation: `Setelah XNOR pada Baris 3 dan rotasi 90° CW, hasil akhir yang benar adalah kunci ${answer}.`,
+        animation: {
+          title: "XNOR + Rotasi 90° CW",
+          frames: [
+            { caption: "Langkah 1: Terapkan XNOR pada Kol 1 & Kol 2", tiles: [cells[6], cells[7], { kind: "grid-3x3", cells: rawXnor, highlight: "blue" }], operators: ["XNOR", "="], labels: ["Kol 1", "Kol 2", "XNOR"] },
+            { caption: `Langkah 2: Putar 90° CW (Kunci: ${answer})`, tiles: [{ kind: "grid-3x3", cells: rawXnor }, { ...correct, highlight: "emerald" }], operators: ["↻90°"], labels: ["XNOR", "Hasil"] },
+          ],
+        },
+      };
+    },
+  },
 ];

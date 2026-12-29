@@ -228,6 +228,90 @@ const STANDARD_TEMPLATES: KecepatanTemplate[] = [
       };
     },
   },
+  {
+    id: "kjw-std-selisih-waktu",
+    generate: () => {
+      const [n1, n2] = twoNames();
+      const [c1, c2] = pick(CITIES);
+      const c = pick([
+        { dist: 120, v1: 40, v2: 60 }, // 180 - 120 = 60 mnt
+        { dist: 120, v1: 60, v2: 80 }, // 120 - 90 = 30 mnt
+        { dist: 150, v1: 50, v2: 75 }, // 180 - 120 = 60 mnt
+        { dist: 180, v1: 45, v2: 60 }, // 240 - 180 = 60 mnt
+        { dist: 90, v1: 45, v2: 60 },  // 120 - 90 = 30 mnt
+        { dist: 100, v1: 40, v2: 50 }, // 150 - 120 = 30 mnt
+        { dist: 140, v1: 40, v2: 70 }, // 210 - 120 = 90 mnt
+        { dist: 120, v1: 48, v2: 60 }, // 150 - 120 = 30 mnt
+      ]);
+      const t1 = Math.round((c.dist / c.v1) * 60);
+      const t2 = Math.round((c.dist / c.v2) * 60);
+      const diff = t1 - t2;
+      const { options, correctKey } = buildCleanNumericOptions(
+        diff, [-20, -15, -10, 10, 15, 20, 30], (n) => `${n} menit`
+      );
+      return {
+        templateId: "kjw-std-selisih-waktu",
+        topicLabel: "Kecepatan · Selisih Waktu Tiba",
+        prompt: `${n1} dan ${n2} menempuh jarak ${c.dist} km dari ${c1} ke ${c2} dengan keberangkatan bersamaan. Jika kecepatan ${n1} ${c.v1} km/jam dan kecepatan ${n2} ${c.v2} km/jam, berapa menit selisih waktu tiba keduanya?`,
+        options,
+        correctKey,
+        explanation: `Waktu ${n1} = (${c.dist}/${c.v1}) × 60 = ${t1} menit. Waktu ${n2} = (${c.dist}/${c.v2}) × 60 = ${t2} menit. Selisih = ${t1} − ${t2} = ${diff} menit.`,
+      };
+    },
+  },
+  {
+    id: "kjw-std-berangkat-mundur",
+    generate: () => {
+      const [n1] = twoNames();
+      const [c1, c2] = pick(CITIES);
+      const [v, durMin] = pick([
+        [40, 75], [40, 90], [45, 80], [50, 90], [60, 75],
+        [60, 90], [60, 105], [72, 75], [80, 90], [90, 60],
+      ]);
+      const dist = (v * durMin) / 60;
+      const arriveTotal = pick([9, 10, 11, 12, 13, 14]) * 60 + pick([0, 15, 30, 45]);
+      const departTotal = arriveTotal - durMin;
+      const { options, correctKey } = buildCleanNumericOptions(
+        departTotal, [-45, -30, -15, 15, 30, 45], (n) => `Pukul ${formatClock(n)}`
+      );
+      return {
+        templateId: "kjw-std-berangkat-mundur",
+        topicLabel: "Kecepatan · Jam Berangkat",
+        prompt: `${n1} harus tiba di ${c2} tepat pukul ${formatClock(arriveTotal)}. Jika jarak dari ${c1} ke ${c2} adalah ${dist} km dan kecepatan rata-ratanya ${v} km/jam, paling lambat pukul berapa ${n1} harus berangkat?`,
+        options,
+        correctKey,
+        explanation: `Waktu tempuh = ${dist} / ${v} jam = ${durMin} menit (${durationText(durMin)}). Jam berangkat = pukul ${formatClock(arriveTotal)} − ${durationText(durMin)} = pukul ${formatClock(departTotal)}.`,
+      };
+    },
+  },
+  {
+    id: "kjw-std-putaran-lintasan",
+    generate: () => {
+      const [n1] = twoNames();
+      const c = pick([
+        { lapM: 400, laps: 5, speedMPerMin: 200 }, // 2000 / 200 = 10 mnt
+        { lapM: 400, laps: 6, speedMPerMin: 160 }, // 2400 / 160 = 15 mnt
+        { lapM: 400, laps: 9, speedMPerMin: 240 }, // 3600 / 240 = 15 mnt
+        { lapM: 500, laps: 6, speedMPerMin: 250 }, // 3000 / 250 = 12 mnt
+        { lapM: 500, laps: 8, speedMPerMin: 200 }, // 4000 / 200 = 20 mnt
+        { lapM: 600, laps: 5, speedMPerMin: 150 }, // 3000 / 150 = 20 mnt
+        { lapM: 300, laps: 10, speedMPerMin: 250 },// 3000 / 250 = 12 mnt
+      ]);
+      const totalM = c.lapM * c.laps;
+      const mins = totalM / c.speedMPerMin;
+      const { options, correctKey } = buildCleanNumericOptions(
+        mins, [-5, -4, -2, 2, 4, 5, 6], (n) => `${n} menit`
+      );
+      return {
+        templateId: "kjw-std-putaran-lintasan",
+        topicLabel: "Kecepatan · Putaran Lintasan",
+        prompt: `${n1} berlari mengelilingi lintasan berbentuk lingkaran sepanjang ${c.lapM} meter sebanyak ${c.laps} putaran dengan kecepatan konstan ${c.speedMPerMin} meter/menit. Berapa menit total waktu lari ${n1}?`,
+        options,
+        correctKey,
+        explanation: `Total jarak = ${c.laps} × ${c.lapM} = ${totalM} m. Waktu = ${totalM} ÷ ${c.speedMPerMin} = ${mins} menit.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -431,6 +515,113 @@ const HOTS_TEMPLATES: KecepatanTemplate[] = [
         options,
         correctKey,
         explanation: `Berbalik nilai: t2 = (${v1}/${v2}) × ${t1} = ${t2} menit. Waktu yang dihemat = ${t1} − ${t2} = ${saved} menit.`,
+      };
+    },
+  },
+  {
+    id: "kjw-hots-perahu-arus",
+    generate: () => {
+      const c = pick([
+        { v: 15, cur: 5, dist: 40 }, // down=20 (2j), up=10 (4j), sum=6j
+        { v: 18, cur: 6, dist: 48 }, // down=24 (2j), up=12 (4j), sum=6j
+        { v: 12, cur: 4, dist: 32 }, // down=16 (2j), up=8  (4j), sum=6j
+        { v: 20, cur: 4, dist: 48 }, // down=24 (2j), up=16 (3j), sum=5j
+        { v: 15, cur: 3, dist: 36 }, // down=18 (2j), up=12 (3j), sum=5j
+        { v: 16, cur: 4, dist: 60 }, // down=20 (3j), up=12 (5j), sum=8j
+        { v: 14, cur: 2, dist: 48 }, // down=16 (3j), up=12 (4j), sum=7j
+      ]);
+      const tDown = c.dist / (c.v + c.cur);
+      const tUp = c.dist / (c.v - c.cur);
+      const total = tDown + tUp;
+      const { options, correctKey } = buildCleanNumericOptions(
+        total, [-3, -2, -1, 1, 2, 3], (n) => `${n} jam`
+      );
+      return {
+        templateId: "kjw-hots-perahu-arus",
+        topicLabel: "Kecepatan · Perahu & Arus Sungai",
+        prompt: `Sebuah perahu melaju dengan kecepatan ${c.v} km/jam di air tenang pada sungai berarus ${c.cur} km/jam. Jika perahu berlayar pulang-pergi menempuh jarak ${c.dist} km searah arus lalu kembali melawan arus, berapa jam total waktu pelayaran?`,
+        options,
+        correctKey,
+        explanation: `Searah arus: ${c.v} + ${c.cur} = ${c.v + c.cur} km/jam → ${tDown} jam. Melawan arus: ${c.v} − ${c.cur} = ${c.v - c.cur} km/jam → ${tUp} jam. Total = ${tDown} + ${tUp} = ${total} jam.`,
+      };
+    },
+  },
+  {
+    id: "kjw-hots-lintasan-melingkar",
+    generate: () => {
+      const [n1, n2] = twoNames();
+      const opposite = Math.random() < 0.5;
+      if (opposite) {
+        const c = pick([
+          { L: 400, v1: 6, v2: 4 },  // 40 dtk
+          { L: 600, v1: 7, v2: 5 },  // 50 dtk
+          { L: 600, v1: 8, v2: 4 },  // 50 dtk
+          { L: 800, v1: 6, v2: 4 },  // 80 dtk
+          { L: 1200, v1: 9, v2: 6 }, // 80 dtk
+          { L: 900, v1: 5, v2: 4 },  // 100 dtk
+        ]);
+        const sec = c.L / (c.v1 + c.v2);
+        const { options, correctKey } = buildCleanNumericOptions(
+          sec, [-20, -15, -10, 10, 15, 20], (n) => `${n} detik`
+        );
+        return {
+          templateId: "kjw-hots-lintasan-melingkar",
+          topicLabel: "Kecepatan · Lintasan Melingkar",
+          prompt: `${n1} dan ${n2} mulai berlari bersamaan dari titik yang sama pada lintasan melingkar sepanjang ${c.L} m dengan arah berlawanan. Jika kecepatan mereka masing-masing ${c.v1} m/detik dan ${c.v2} m/detik, setelah berapa detik keduanya pertama kali berpapasan?`,
+          options,
+          correctKey,
+          explanation: `Berlawanan arah → kecepatan relatif = ${c.v1} + ${c.v2} = ${c.v1 + c.v2} m/detik. Waktu berpapasan = ${c.L} ÷ ${c.v1 + c.v2} = ${sec} detik.`,
+        };
+      }
+      const c = pick([
+        { L: 400, v1: 8, v2: 6 },  // 200 dtk
+        { L: 400, v1: 9, v2: 5 },  // 100 dtk
+        { L: 600, v1: 9, v2: 6 },  // 200 dtk
+        { L: 600, v1: 10, v2: 5 }, // 120 dtk
+        { L: 800, v1: 10, v2: 6 }, // 200 dtk
+        { L: 1200, v1: 11, v2: 7 },// 300 dtk
+      ]);
+      const sec = c.L / (c.v1 - c.v2);
+      const { options, correctKey } = buildCleanNumericOptions(
+        sec, [-40, -30, -20, 20, 30, 40], (n) => `${n} detik`
+      );
+      return {
+        templateId: "kjw-hots-lintasan-melingkar",
+        topicLabel: "Kecepatan · Lintasan Melingkar",
+        prompt: `${n1} (${c.v1} m/detik) dan ${n2} (${c.v2} m/detik) mulai berlari bersamaan dan searah dari titik start lintasan melingkar sepanjang ${c.L} m. Setelah berapa detik ${n1} menyusul (mendahului 1 putaran penuh) ${n2}?`,
+        options,
+        correctKey,
+        explanation: `Searah → kecepatan relatif = ${c.v1} − ${c.v2} = ${c.v1 - c.v2} m/detik. Waktu mendahului 1 putaran = ${c.L} ÷ ${c.v1 - c.v2} = ${sec} detik.`,
+      };
+    },
+  },
+  {
+    id: "kjw-hots-kereta-berpapasan",
+    generate: () => {
+      const c = pick([
+        { l1: 140, l2: 160, k1: 2, k2: 3 }, // v1=10, v2=15 -> 300/25 = 12 dtk
+        { l1: 150, l2: 200, k1: 3, k2: 4 }, // v1=15, v2=20 -> 350/35 = 10 dtk
+        { l1: 180, l2: 180, k1: 2, k2: 4 }, // v1=10, v2=20 -> 360/30 = 12 dtk
+        { l1: 200, l2: 250, k1: 3, k2: 3 }, // v1=15, v2=15 -> 450/30 = 15 dtk
+        { l1: 120, l2: 160, k1: 2, k2: 2 }, // v1=10, v2=10 -> 280/20 = 14 dtk
+        { l1: 160, l2: 240, k1: 2, k2: 3 }, // v1=10, v2=15 -> 400/25 = 16 dtk
+      ]);
+      const v1Kmh = c.k1 * 18;
+      const v2Kmh = c.k2 * 18;
+      const v1Ms = c.k1 * 5;
+      const v2Ms = c.k2 * 5;
+      const totalL = c.l1 + c.l2;
+      const sec = totalL / (v1Ms + v2Ms);
+      const { options, correctKey } = buildCleanNumericOptions(
+        sec, [-4, -3, -2, 2, 3, 4, 6], (n) => `${n} detik`
+      );
+      return {
+        templateId: "kjw-hots-kereta-berpapasan",
+        topicLabel: "Kecepatan · Dua Kereta Berpapasan",
+        prompt: `Kereta A (${c.l1} m) melaju ${v1Kmh} km/jam dan kereta B (${c.l2} m) melaju ${v2Kmh} km/jam dari arah berlawanan pada rel sejajar. Berapa detik waktu yang diperlukan sejak kedua ujung depan bertemu hingga seluruh badan kedua kereta saling melewati?`,
+        options,
+        correctKey,
+        explanation: `Ubah ke m/detik: ${v1Kmh} → ${v1Ms} m/d dan ${v2Kmh} → ${v2Ms} m/d (jumlah ${v1Ms + v2Ms} m/d). Total panjang = ${c.l1} + ${c.l2} = ${totalL} m. Waktu = ${totalL} ÷ ${v1Ms + v2Ms} = ${sec} detik.`,
       };
     },
   },

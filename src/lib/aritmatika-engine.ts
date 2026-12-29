@@ -279,7 +279,7 @@ export function generateLevel1ConceptQuestion(forcedType?: number): GameQuestion
 export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion {
   const sub = sample(SUBJECTS);
   const prod = sample(PRODUCTS);
-  const type = forcedType ?? randInt(1, 6);
+  const type = forcedType ?? randInt(1, 8);
   // Target yang ditanyakan: "final" = kondisi akhir, "delta" = nilai naik/turun, "initial" = nilai awal 100%
   const target = sample(["final", "delta", "initial"] as const);
 
@@ -566,6 +566,54 @@ export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion
       }
       break;
     }
+
+    case 7: {
+      // 7. SATUAN LUSIN / KODI -> HARGA SATUAN & UNTUNG
+      const unitInfo = sample([
+        { label: "lusin", qtyPer: 12, item: "buku tulis" },
+        { label: "lusin", qtyPer: 12, item: "gelas keramik" },
+        { label: "kodi", qtyPer: 20, item: "kaos polos" },
+        { label: "kodi", qtyPer: 20, item: "kerudung" },
+      ]);
+      const count = sample([2, 3, 4, 5]);
+      const totalItems = count * unitInfo.qtyPer;
+      const buyPerItem = sample([10000, 15000, 20000, 25000]);
+      const modal = totalItems * buyPerItem;
+      const sellPerItem = buyPerItem + sample([2500, 3000, 4000, 5000]);
+      const profit = totalItems * (sellPerItem - buyPerItem);
+
+      prompt = `Seorang pedagang membeli ${count} ${unitInfo.label} ${unitInfo.item} dengan total modal ${formatRupiah(modal)}. Seluruh barang habis terjual secara eceran seharga ${formatRupiah(sellPerItem)} per buah. Berapakah total keuntungan pedagang tersebut?`;
+      correctAnswer = formatRupiah(profit);
+      distractors = [
+        formatRupiah(profit + buyPerItem),
+        formatRupiah(Math.max(10000, profit - 20000)),
+        formatRupiah(profit + 20000),
+        formatRupiah(sellPerItem * count),
+      ];
+      tip = `1 ${unitInfo.label} = ${unitInfo.qtyPer} buah → ${count} ${unitInfo.label} = ${totalItems} buah.\nTotal penjualan = ${totalItems} × ${formatRupiah(sellPerItem)} = ${formatRupiah(totalItems * sellPerItem)}.\nKeuntungan = ${formatRupiah(totalItems * sellPerItem)} − ${formatRupiah(modal)} = ${formatRupiah(profit)}.`;
+      break;
+    }
+
+    case 8: {
+      // 8. VOUCHER & CASHBACK BERSYARAT (DENGAN BATAS MAKSIMAL)
+      const totalBelanja = sample([200000, 250000, 300000, 400000]);
+      const pct = sample([10, 15, 20]);
+      const cap = sample([25000, 30000, 40000]);
+      const rawCashback = (totalBelanja * pct) / 100;
+      const cashback = Math.min(rawCashback, cap);
+      const effectivePay = totalBelanja - cashback;
+
+      prompt = `${sub} berbelanja dengan total tagihan ${formatRupiah(totalBelanja)}. Toko memberikan promo cashback ${pct}% dengan batas maksimal ${formatRupiah(cap)}. Berapakah biaya efektif yang dikeluarkan ${sub} setelah memperhitungkan cashback?`;
+      correctAnswer = formatRupiah(effectivePay);
+      distractors = [
+        formatRupiah(totalBelanja - rawCashback === effectivePay ? effectivePay - 10000 : totalBelanja - rawCashback),
+        formatRupiah(effectivePay + 10000),
+        formatRupiah(effectivePay - 5000),
+        formatRupiah(totalBelanja - Math.round(cap / 2)),
+      ];
+      tip = `Hitung cashback = ${pct}% × ${formatRupiah(totalBelanja)} = ${formatRupiah(rawCashback)}.\nKarena batas maksimal ${formatRupiah(cap)}, cashback berlaku = ${formatRupiah(cashback)}.\nBiaya efektif = ${formatRupiah(totalBelanja)} − ${formatRupiah(cashback)} = ${formatRupiah(effectivePay)}.`;
+      break;
+    }
   }
 
   const options = makeFourOptions(correctAnswer, distractors);
@@ -586,7 +634,7 @@ export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion
 // =========================================================================
 
 export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuestion {
-  const pattern = forcedPattern ?? randInt(1, 14);
+  const pattern = forcedPattern ?? randInt(1, 16);
   const sub = sample(SUBJECTS);
 
   let prompt = "";
@@ -916,7 +964,7 @@ export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuest
       break;
     }
 
-    default: {
+    case 14: {
       // Pola 14: Margin Laba terhadap Harga Jual (Bukan terhadap Modal)
       // Jual = 100%, Margin Laba = 20%, Modal = 80% dari Harga Jual
       const marginPct = sample([20, 25]);
@@ -935,6 +983,54 @@ export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuest
       ];
 
       tip = `Kaidah 100%: Kali ini yang menjadi 100% adalah HARGA JUAL.\nHarga Jual = 100%.\nMargin Untung = ${marginPct}% dari Harga Jual.\nMaka Modal = 100% - ${marginPct}% = ${100 - marginPct}% dari Harga Jual.\n${100 - marginPct}% = ${formatRupiah(modal)} => Harga Jual (100%) = ${formatRupiah(modal)} / ${(100 - marginPct) / 100} = ${formatRupiah(hargaJual)}.`;
+      break;
+    }
+
+    case 15: {
+      // Pola 15: Markup Harga Label + Diskon -> Target Persentase Untung
+      const c = sample([
+        { disc: 20, profit: 20, markup: 50 }, // 120 / 0.8 = 150 (+50%)
+        { disc: 25, profit: 20, markup: 60 }, // 120 / 0.75 = 160 (+60%)
+        { disc: 20, profit: 12, markup: 40 }, // 112 / 0.8 = 140 (+40%)
+        { disc: 10, profit: 17, markup: 30 }, // 117 / 0.9 = 130 (+30%)
+        { disc: 25, profit: 5, markup: 40 },  // 105 / 0.75 = 140 (+40%)
+        { disc: 20, profit: 4, markup: 30 },  // 104 / 0.8 = 130 (+30%)
+        { disc: 10, profit: 8, markup: 20 },  // 108 / 0.9 = 120 (+20%)
+        { disc: 25, profit: 35, markup: 80 }, // 135 / 0.75 = 180 (+80%)
+      ]);
+      prompt = `Seorang pedagang ingin memperoleh keuntungan bersih ${c.profit}% dari harga beli setelah memberikan diskon ${c.disc}% pada harga label. Berapa persen harga label harus dinaikkan (markup) dari harga beli semula?`;
+      correctAnswer = `${c.markup}%`;
+      distractors = [
+        `${c.disc + c.profit}%`, // Jebakan tambah langsung
+        `${c.markup + 10}%`,
+        `${Math.max(10, c.markup - 10)}%`,
+        `${c.markup + 5}%`,
+      ].filter((x) => x !== correctAnswer);
+      tip = `Anggap modal = 100%. Target jual = ${100 + c.profit}%.\nKarena diskon ${c.disc}%, harga jual = ${100 - c.disc}% × Harga Label.\nHarga Label = ${100 + c.profit}% ÷ ${(100 - c.disc) / 100} = ${100 + c.markup}% → markup = ${c.markup}%.`;
+      break;
+    }
+
+    default: {
+      // Pola 16: Break-Even Point (BEP) / Titik Impas
+      const c = sample([
+        { fc: 2000000, vc: 15000, p: 25000 }, // margin 10k -> 200 unit
+        { fc: 3000000, vc: 20000, p: 35000 }, // margin 15k -> 200 unit
+        { fc: 2400000, vc: 12000, p: 20000 }, // margin 8k  -> 300 unit
+        { fc: 1800000, vc: 14000, p: 20000 }, // margin 6k  -> 300 unit
+        { fc: 4000000, vc: 30000, p: 50000 }, // margin 20k -> 200 unit
+        { fc: 3600000, vc: 18000, p: 30000 }, // margin 12k -> 300 unit
+      ]);
+      const margin = c.p - c.vc;
+      const bep = c.fc / margin;
+      prompt = `Sebuah usaha memiliki biaya tetap sebesar ${formatRupiah(c.fc)} per bulan. Biaya produksi variabel per unit adalah ${formatRupiah(c.vc)} dan harga jual per unit adalah ${formatRupiah(c.p)}. Minimal berapa unit produk yang harus terjual agar usaha mencapai titik impas (BEP)?`;
+      correctAnswer = `${bep} unit`;
+      distractors = [
+        `${Math.round(c.fc / c.p)} unit`, // Jebakan dibagi harga jual penuh
+        `${bep + 50} unit`,
+        `${Math.max(50, bep - 50)} unit`,
+        `${bep + 100} unit`,
+      ];
+      tip = `Margin kontribusi per unit = Harga Jual − Biaya Variabel = ${formatRupiah(c.p)} − ${formatRupiah(c.vc)} = ${formatRupiah(margin)}.\nBEP = Biaya Tetap ÷ Margin = ${formatRupiah(c.fc)} ÷ ${formatRupiah(margin)} = ${bep} unit.`;
       break;
     }
   }
@@ -997,6 +1093,8 @@ export const ARITMATIKA_TEMPLATE_META: AritmatikaTemplateMeta[] = [
   { id: "ar-std-l2-p4", level: 2, pattern: 4, difficulty: "standard", label: "Nominal: Bruto, Tara & Neto" },
   { id: "ar-std-l2-p5", level: 2, pattern: 5, difficulty: "standard", label: "Nominal: Pajak (PPN / Restoran)" },
   { id: "ar-std-l2-p6", level: 2, pattern: 6, difficulty: "standard", label: "Nominal: Bunga Bank Tunggal" },
+  { id: "ar-std-l2-p7", level: 2, pattern: 7, difficulty: "standard", label: "Nominal: Satuan Lusin / Kodi" },
+  { id: "ar-std-l2-p8", level: 2, pattern: 8, difficulty: "standard", label: "Nominal: Voucher & Cashback Bersyarat" },
   // Level 3: Kasus Kompleks TIU SKD (HOTS)
   { id: "ar-hots-l3-p1", level: 3, pattern: 1, difficulty: "hots", label: "Multi-karung Bruto-Tara → Untung Bersih" },
   { id: "ar-hots-l3-p2", level: 3, pattern: 2, difficulty: "hots", label: "Selisih Bunga Dua Rekening" },
@@ -1012,6 +1110,8 @@ export const ARITMATIKA_TEMPLATE_META: AritmatikaTemplateMeta[] = [
   { id: "ar-hots-l3-p12", level: 3, pattern: 12, difficulty: "hots", label: "Rantai Distribusi Berjenjang" },
   { id: "ar-hots-l3-p13", level: 3, pattern: 13, difficulty: "hots", label: "Promo Beli 4 Bayar 3 + Diskon Member" },
   { id: "ar-hots-l3-p14", level: 3, pattern: 14, difficulty: "hots", label: "Margin Laba terhadap Harga Jual" },
+  { id: "ar-hots-l3-p15", level: 3, pattern: 15, difficulty: "hots", label: "Markup Harga Label + Diskon" },
+  { id: "ar-hots-l3-p16", level: 3, pattern: 16, difficulty: "hots", label: "Break-Even Point (BEP)" },
 ];
 
 export function generateAritmatikaByTemplateId(templateId: string): GameQuestion | null {

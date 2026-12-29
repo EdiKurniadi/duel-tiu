@@ -293,6 +293,117 @@ const STANDARD_TEMPLATES: PkTemplate[] = [
       };
     },
   },
+  {
+    id: "pk-std-akar-pangkat",
+    label: "P vs Q: Akar & Pangkat Sederhana",
+    generate: () => {
+      const pair = pick([
+        { pExpr: "$\\sqrt{144} + \\sqrt{81}$", p: 21, qExpr: "$5^2 - 2^2$", q: 21 },
+        { pExpr: "$\\sqrt{225} - \\sqrt{36}$", p: 9, qExpr: "$2^3 + 2$", q: 10 },
+        { pExpr: "$\\sqrt{169} + \\sqrt{49}$", p: 20, qExpr: "$4^2 + 3$", q: 19 },
+        { pExpr: "$3^3 - 2^2$", p: 23, qExpr: "$\\sqrt{625}$", q: 25 },
+        { pExpr: "$\\sqrt{196} + 6$", p: 20, qExpr: "$\\sqrt{400}$", q: 20 },
+        { pExpr: "$6^2 - \\sqrt{121}$", p: 25, qExpr: "$3^3 - 1$", q: 26 },
+        { pExpr: "$\\sqrt{256} + \\sqrt{64}$", p: 24, qExpr: "$5^2 - 3$", q: 22 },
+      ]);
+      const rel = relationOf(pair.p, pair.q);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-std-akar-pangkat",
+        topicLabel: "Perbandingan Kuantitatif · Akar & Pangkat",
+        prompt: `Bandingkan nilai kuantitas P dan Q berikut:`,
+        table: { headers: ["P", "Q"], rows: [[pair.pExpr, pair.qExpr]], direction: "horizontal" },
+        options,
+        correctKey,
+        explanation: `$P = ${pair.p}$ dan $Q = ${pair.q}$. Maka ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
+  {
+    id: "pk-std-deret-jumlah",
+    label: "P vs Q: Suku & Jumlah Deret Aritmatika",
+    generate: () => {
+      const a = randInt(2, 9);
+      const b = randInt(2, 5);
+      const n = pick([5, 6, 7]);
+      const un = a + (n - 1) * b;
+      const offset = pick([-4, -2, 0, 2, 4]);
+      const qVal = un + offset;
+      const rel = relationOf(un, qVal);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-std-deret-jumlah",
+        topicLabel: "Perbandingan Kuantitatif · Deret",
+        prompt: `Suatu barisan aritmatika memiliki suku pertama $a = ${a}$ dan beda $b = ${b}$.`,
+        table: {
+          headers: ["P", "Q"],
+          rows: [[`Suku ke-${n} ($U_{${n}}$)`, `$${qVal}$`]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `$P = U_{${n}} = ${a} + (${n - 1})(${b}) = ${un}$, sedangkan $Q = ${qVal}$. Jadi ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
+  {
+    id: "pk-std-berbalik-nilai",
+    label: "P vs Q: Perbandingan Berbalik Nilai",
+    generate: () => {
+      const c = pick([
+        { w1: 6, d1: 12, w2: 9, d2: 8 },
+        { w1: 8, d1: 15, w2: 12, d2: 10 },
+        { w1: 10, d1: 18, w2: 15, d2: 12 },
+        { w1: 12, d1: 10, w2: 15, d2: 8 },
+        { w1: 9, d1: 16, w2: 12, d2: 12 },
+      ]);
+      const target = c.d2 + pick([-2, 0, 2, 3]);
+      const rel = relationOf(c.d2, target);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-std-berbalik-nilai",
+        topicLabel: "Perbandingan Kuantitatif · Berbalik Nilai",
+        prompt: `Suatu pekerjaan selesai dalam ${c.d1} hari oleh ${c.w1} pekerja.`,
+        table: {
+          headers: ["P", "Q"],
+          rows: [[`Lama selesai oleh ${c.w2} pekerja (hari)`, `${target} hari`]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `Berbalik nilai: $P = \\frac{${c.w1} \\times ${c.d1}}{${c.w2}} = ${c.d2}$ hari, dibandingkan $Q = ${target}$ hari. Jadi ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
+  {
+    id: "pk-std-pqr-hitung",
+    label: "P vs Q vs R: Pecahan, Desimal & Persen",
+    generate: () => {
+      const sets = [
+        { pExpr: "$0,35$", p: 0.35, qExpr: "$\\frac{3}{8}$", q: 0.375, rExpr: "$32\\%$", r: 0.32 },
+        { pExpr: "$\\frac{5}{8}$", p: 0.625, qExpr: "$60\\%$", q: 0.6, rExpr: "$0,65$", r: 0.65 },
+        { pExpr: "$45\\%$", p: 0.45, qExpr: "$\\frac{1}{2}$", q: 0.5, rExpr: "$0,42$", r: 0.42 },
+        { pExpr: "$\\frac{7}{20}$", p: 0.35, qExpr: "$0,38$", q: 0.38, rExpr: "$30\\%$", r: 0.3 },
+        { pExpr: "$0,72$", p: 0.72, qExpr: "$\\frac{3}{4}$", q: 0.75, rExpr: "$70\\%$", r: 0.7 },
+        { pExpr: "$85\\%$", p: 0.85, qExpr: "$\\frac{4}{5}$", q: 0.8, rExpr: "$0,88$", r: 0.88 },
+      ];
+      const s = pick(sets);
+      const { options, correctKey } = buildPqrOrderingOptions(s.p, s.q, s.r);
+      return {
+        templateId: "pk-std-pqr-hitung",
+        topicLabel: "Perbandingan Kuantitatif · P, Q, R",
+        prompt: `Urutkan ketiga bilangan berikut dari yang terkecil ke yang terbesar:`,
+        table: {
+          headers: ["P", "Q", "R"],
+          rows: [[s.pExpr, s.qExpr, s.rExpr]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `Ubah ke desimal: $P = ${String(s.p).replace(".", ",")}$, $Q = ${String(s.q).replace(".", ",")}$, $R = ${String(s.r).replace(".", ",")}$. Urutan terkecil ke terbesar: ${options.find((o) => o.key === correctKey)?.label}.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -559,6 +670,171 @@ const HOTS_TEMPLATES: PkTemplate[] = [
             options,
             correctKey,
             explanation: `$P = 15 \\times \\frac{18}{5} = 54$ km/jam, $Q = \\frac{2(40)(60)}{100} = 48$ km/jam, $R = 50$ km/jam. Sehingga $Q < R < P$.`,
+          };
+        },
+      ];
+      return pick(variants)();
+    },
+  },
+  {
+    id: "pk-hots-persamaan-kuadrat",
+    label: "P vs Q: Akar Persamaan Kuadrat (Termasuk Kasus D)",
+    generate: () => {
+      const pair = pick([[2, 6], [3, 7], [1, 5], [2, 8], [4, 8]]);
+      const [r1, r2] = pair;
+      const sum = r1 + r2;
+      const prod = r1 * r2;
+      if (Math.random() < 0.5) {
+        const mid = (r1 + r2) / 2;
+        const { options, correctKey } = buildPqOptions("nd");
+        return {
+          templateId: "pk-hots-persamaan-kuadrat",
+          topicLabel: "Perbandingan Kuantitatif · Kuadrat",
+          prompt: `Diketahui $x$ memenuhi persamaan $x^2 - ${sum}x + ${prod} = 0$.`,
+          table: { headers: ["P", "Q"], rows: [["$x$", `$${mid}$`]], direction: "horizontal" },
+          options,
+          correctKey,
+          explanation: `Persamaan terfaktor menjadi $(x - ${r1})(x - ${r2}) = 0$, sehingga $x = ${r1}$ (< ${mid}) atau $x = ${r2}$ (> ${mid}). Informasi tidak cukup untuk menentukan hubungan P dan Q.`,
+        };
+      }
+      const rel = relationOf(sum, prod);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-hots-persamaan-kuadrat",
+        topicLabel: "Perbandingan Kuantitatif · Kuadrat",
+        prompt: `Diketahui $x_1$ dan $x_2$ adalah akar-akar dari $x^2 - ${sum}x + ${prod} = 0$.`,
+        table: { headers: ["P", "Q"], rows: [["$x_1 + x_2$", "$x_1 \\cdot x_2$"]], direction: "horizontal" },
+        options,
+        correctKey,
+        explanation: `Menurut Vieta: $P = x_1 + x_2 = ${sum}$ dan $Q = x_1 x_2 = ${prod}$. Maka ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
+  {
+    id: "pk-hots-ketaksamaan-pecahan",
+    label: "P vs Q: Ketaksamaan Aljabar pada Domain",
+    generate: () => {
+      const mode = pick(["pos_frac", "neg_pos_sq", "nd_sign"] as const);
+      if (mode === "pos_frac") {
+        const { options, correctKey } = buildPqOptions("lt");
+        return {
+          templateId: "pk-hots-ketaksamaan-pecahan",
+          topicLabel: "Perbandingan Kuantitatif · Ketaksamaan",
+          prompt: `Diketahui $0 < a < b$.`,
+          table: { headers: ["P", "Q"], rows: [["$\\frac{a}{b}$", "$\\frac{b}{a}$"]], direction: "horizontal" },
+          options,
+          correctKey,
+          explanation: `Karena $0 < a < b$, maka $\\frac{a}{b} < 1$ sedangkan $\\frac{b}{a} > 1$. Jadi $P < Q$.`,
+        };
+      }
+      if (mode === "neg_pos_sq") {
+        const { options, correctKey } = buildPqOptions("gt");
+        return {
+          templateId: "pk-hots-ketaksamaan-pecahan",
+          topicLabel: "Perbandingan Kuantitatif · Ketaksamaan",
+          prompt: `Diketahui $a < 0 < b$.`,
+          table: { headers: ["P", "Q"], rows: [["$a^2$", "$ab$"]], direction: "horizontal" },
+          options,
+          correctKey,
+          explanation: `Karena $a < 0$, maka $a^2 > 0$. Sementara $a < 0$ dan $b > 0$ menyebabkan $ab < 0$. Jadi $P > Q$.`,
+        };
+      }
+      const { options, correctKey } = buildPqOptions("nd");
+      return {
+        templateId: "pk-hots-ketaksamaan-pecahan",
+        topicLabel: "Perbandingan Kuantitatif · Ketaksamaan",
+        prompt: `Diketahui $a < b$ dan $a, b \\neq 0$.`,
+        table: { headers: ["P", "Q"], rows: [["$\\frac{1}{a}$", "$\\frac{1}{b}$"]], direction: "horizontal" },
+        options,
+        correctKey,
+        explanation: `Jika $a=1, b=2$ maka $P > Q$, tetapi jika $a=-1, b=2$ maka $P = -1 < Q = \\frac{1}{2}$. Informasi tidak cukup.`,
+      };
+    },
+  },
+  {
+    id: "pk-hots-kerja-bersama",
+    label: "P vs Q: Waktu Kerja Gabungan vs Target",
+    generate: () => {
+      const pair = pick([
+        { t1: 12, t2: 6, comb: 4 },
+        { t1: 15, t2: 10, comb: 6 },
+        { t1: 20, t2: 5, comb: 4 },
+        { t1: 30, t2: 15, comb: 10 },
+        { t1: 30, t2: 20, comb: 12 },
+        { t1: 24, t2: 8, comb: 6 },
+      ]);
+      const target = pair.comb + pick([-2, 0, 1, 2]);
+      const rel = relationOf(pair.comb, target);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-hots-kerja-bersama",
+        topicLabel: "Perbandingan Kuantitatif · Kerja Bersama",
+        prompt: `Mesin A menyelesaikan satu batch dalam ${pair.t1} jam, sedangkan mesin B dalam ${pair.t2} jam.`,
+        table: {
+          headers: ["P", "Q"],
+          rows: [["Waktu jika bekerja bersama (jam)", `${target} jam`]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `$P = \\frac{${pair.t1} \\times ${pair.t2}}{${pair.t1} + ${pair.t2}} = ${pair.comb}$ jam, sedangkan $Q = ${target}$ jam. Maka ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
+  {
+    id: "pk-hots-pqr-geometri-stat",
+    label: "P vs Q vs R: Geometri, Statistika & Bunga",
+    generate: () => {
+      const variants = [
+        () => {
+          // Bunga tunggal 3 rekening (dalam ribu rupiah)
+          const { options, correctKey } = buildPqrOrderingOptions(240, 270, 200);
+          return {
+            templateId: "pk-hots-pqr-geometri-stat",
+            topicLabel: "Perbandingan Kuantitatif · P, Q, R",
+            prompt: `Urutan nominal bunga tunggal tahunan berikut dari yang terkecil ke terbesar adalah ...`,
+            table: {
+              headers: ["P", "Q", "R"],
+              rows: [["Rp4 jt × 6%", "Rp3 jt × 9%", "Rp2,5 jt × 8%"]],
+              direction: "horizontal" as const,
+            },
+            options,
+            correctKey,
+            explanation: `$P = \\text{Rp240.000}$, $Q = \\text{Rp270.000}$, $R = \\text{Rp200.000}$. Urutan terkecil ke terbesar: $R < P < Q$.`,
+          };
+        },
+        () => {
+          // Luas 3 bangun datar
+          const { options, correctKey } = buildPqrOrderingOptions(64, 70, 60);
+          return {
+            templateId: "pk-hots-pqr-geometri-stat",
+            topicLabel: "Perbandingan Kuantitatif · P, Q, R",
+            prompt: `Urutan luas tiga bangun datar berikut dari yang terkecil ke terbesar adalah ...`,
+            table: {
+              headers: ["P", "Q", "R"],
+              rows: [["Persegi s = 8 cm", "Persegi pjg 10×7 cm", "Segitiga a=12, t=10 cm"]],
+              direction: "horizontal" as const,
+            },
+            options,
+            correctKey,
+            explanation: `$P = 64$ cm², $Q = 70$ cm², $R = \\frac{1}{2}(12)(10) = 60$ cm². Urutan: $R < P < Q$.`,
+          };
+        },
+        () => {
+          // Rata-rata berbobot 3 skenario
+          const { options, correctKey } = buildPqrOrderingOptions(76, 78, 75);
+          return {
+            templateId: "pk-hots-pqr-geometri-stat",
+            topicLabel: "Perbandingan Kuantitatif · P, Q, R",
+            prompt: `Urutan nilai rata-rata gabungan tiga kelas berikut dari yang terendah ke tertinggi adalah ...`,
+            table: {
+              headers: ["P", "Q", "R"],
+              rows: [["2×70 & 3×80", "1×90 & 2×72", "1×60 & 3×80"]],
+              direction: "horizontal" as const,
+            },
+            options,
+            correctKey,
+            explanation: `$P = \\frac{140+240}{5} = 76$, $Q = \\frac{90+144}{3} = 78$, $R = \\frac{60+240}{4} = 75$. Urutan: $R < P < Q$.`,
           };
         },
       ];
