@@ -1,5 +1,13 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type Unsubscribe,
+  type User,
+} from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
@@ -7,6 +15,24 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+export async function signInWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export function subscribeAuthState(
+  callback: (user: User | null) => void
+): Unsubscribe {
+  return onAuthStateChanged(auth, callback);
+}
 
 export enum OperationType {
   CREATE = "create",
@@ -80,7 +106,6 @@ export async function testFirestoreConnection(): Promise<boolean> {
       onlineState = false;
       return false;
     }
-    // Non-offline errors (e.g. missing doc) still prove server connectivity
     onlineState = true;
     return true;
   }

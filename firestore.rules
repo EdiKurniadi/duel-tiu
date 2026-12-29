@@ -9,8 +9,20 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL HARDENED PRIMITIVES
+    // GLOBAL HARDENED PRIMITIVES (ZERO-TRUST IDENTITY + SCHEMA GUARDS)
     // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
 
     function incoming() {
       return request.resource.data;
@@ -168,6 +180,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.playerId == playerId
+        && data.playerId == request.auth.uid
         && isValidId(data.playerId) && data.playerId.size() <= 64
         && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
         && isValidInstansiCode(data.instansiCode)
@@ -206,6 +219,7 @@ service cloud.firestore {
           'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta', 'instansiDelta', 'createdAt'
         ])
         && data.playerId == playerId
+        && data.playerId == request.auth.uid
         && data.matchId == matchId
         && data.timestamp is int && data.timestamp > 0
         && isValidDifficulty(data.difficulty)
@@ -239,22 +253,35 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 1. MATCHMAKING QUEUE
+    // 1. MATCHMAKING QUEUE (STRICT AUTH + OWNER CANCEL/DELETE + ATOMIC CLAIM)
     // =========================================================================
 
     match /matchmaking_queue/{ticketId} {
-      allow get: if isValidId(ticketId);
-      allow list: if resource.data.status == 'waiting' && request.query.limit <= 25;
+      allow get: if isSignedIn()
+        && isValidId(ticketId)
+        && (
+          resource == null
+          || existing().status == 'waiting'
+          || existing().playerId == request.auth.uid
+          || existing().matchedBy == request.auth.uid
+        );
 
-      allow create: if isValidId(ticketId)
+      allow list: if isSignedIn()
+        && resource.data.status == 'waiting'
+        && request.query.limit <= 10;
+
+      allow create: if isVerified()
+        && isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
+        && incoming().playerId == request.auth.uid
         && incoming().status == 'waiting'
         && incoming().roomId == ''
         && incoming().matchedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(ticketId)
+      allow update: if isVerified()
+        && isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
         && existing().status == 'waiting'
         && incoming().createdAt == existing().createdAt
@@ -263,38 +290,52 @@ service cloud.firestore {
         && incoming().topic == existing().topic
         && incoming().updatedAt == request.time
         && (
-          // Action: Atomically claim ticket into a newly created live duel room
+          // Action 1: Verified opponent atomically claims ticket into a live duel room
           (
             incoming().status == 'matched'
             && isValidId(incoming().roomId)
-            && isValidId(incoming().matchedBy)
-            && incoming().matchedBy != existing().playerId
+            && incoming().matchedBy == request.auth.uid
+            && request.auth.uid != existing().playerId
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId', 'matchedBy', 'updatedAt'])
             && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId))
+            && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.hostId == existing().playerId
+            && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.guestId == request.auth.uid
           )
           ||
-          // Action: Cancel searching ticket
+          // Action 2: Ticket owner cancels own searching ticket
           (
-            incoming().status == 'cancelled'
+            request.auth.uid == existing().playerId
+            && incoming().status == 'cancelled'
             && incoming().roomId == ''
             && incoming().matchedBy == ''
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 
-      allow delete: if isValidId(ticketId)
+      allow delete: if isVerified()
+        && isValidId(ticketId)
+        && request.auth.uid == existing().playerId
         && existing().status != 'matched';
     }
 
     // =========================================================================
-    // 2. LIVE DUEL ROOMS (RANKED & FRIEND)
+    // 2. LIVE DUEL ROOMS (STRICT PARTICIPANT ISOLATION — NO LISTING)
     // =========================================================================
 
     match /duel_rooms/{roomId} {
-      allow get: if isValidId(roomId);
-      allow list: if resource.data.mode == 'friend' && resource.data.status == 'waiting' && request.query.limit <= 10;
+      allow get: if isSignedIn()
+        && isValidId(roomId)
+        && (
+          resource == null
+          || (existing().mode == 'friend' && existing().status == 'waiting')
+          || existing().hostId == request.auth.uid
+          || existing().guestId == request.auth.uid
+        );
 
-      allow create: if isValidId(roomId)
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(roomId)
         && isValidDuelRoom(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -306,14 +347,38 @@ service cloud.firestore {
         && incoming().rematchRoomId == ''
         && incoming().forfeitedBy == ''
         && (
-          (incoming().mode == 'friend' && incoming().status == 'waiting' && incoming().guestId == '' && incoming().isRanked == false)
+          // Action 1: Host creates a waiting Friend room
+          (
+            incoming().mode == 'friend'
+            && incoming().status == 'waiting'
+            && incoming().hostId == request.auth.uid
+            && incoming().guestId == ''
+            && incoming().isRanked == false
+          )
           ||
-          (incoming().mode == 'ranked' && incoming().status == 'ready' && isValidId(incoming().guestId) && incoming().guestId != incoming().hostId)
+          // Action 2: Opponent claims a matchmaking ticket and spawns a Ranked room
+          (
+            incoming().mode == 'ranked'
+            && incoming().status == 'ready'
+            && incoming().guestId == request.auth.uid
+            && isValidId(incoming().hostId)
+            && incoming().hostId != request.auth.uid
+          )
           ||
-          (incoming().mode == 'friend' && incoming().status == 'ready' && isValidId(incoming().guestId) && incoming().guestId != incoming().hostId && incoming().isRanked == false)
+          // Action 3: Participant spawns an Unranked Rematch room
+          (
+            incoming().mode == 'friend'
+            && incoming().status == 'ready'
+            && incoming().isRanked == false
+            && isValidId(incoming().hostId)
+            && isValidId(incoming().guestId)
+            && incoming().hostId != incoming().guestId
+            && (incoming().hostId == request.auth.uid || incoming().guestId == request.auth.uid)
+          )
         );
 
-      allow update: if isValidId(roomId)
+      allow update: if isVerified()
+        && isValidId(roomId)
         && isValidDuelRoom(incoming())
         && existing().status != 'cancelled'
         && incoming().roomCode == existing().roomCode
@@ -331,12 +396,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Guest joins a waiting Friend room
+          // Action 1: Verified Guest joins a waiting Friend room
           (
             existing().status == 'waiting'
             && existing().guestId == ''
-            && isValidId(incoming().guestId)
-            && incoming().guestId != existing().hostId
+            && incoming().guestId == request.auth.uid
+            && request.auth.uid != existing().hostId
             && incoming().guestName.size() >= 1
             && isValidInstansiCode(incoming().guestInstansi)
             && incoming().status == 'ready'
@@ -345,16 +410,18 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 2: Host cancels waiting Friend room
+          // Action 2: Host cancels own waiting Friend room
           (
-            existing().status == 'waiting'
+            request.auth.uid == existing().hostId
+            && existing().status == 'waiting'
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
           ||
-          // Action 3: Start match or advance round / mark finished
+          // Action 3: Participant advances round or marks room finished
           (
-            existing().status in ['ready', 'playing']
+            (request.auth.uid == existing().hostId || request.auth.uid == existing().guestId)
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['playing', 'finished']
             && incoming().currentRound >= existing().currentRound
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -362,58 +429,87 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 4: Host submits answer for current round
+          // Action 4: Host submits own answer for current round
           (
-            existing().status in ['ready', 'playing']
+            request.auth.uid == existing().hostId
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'hostAnswers', 'status', 'updatedAt'
             ])
           )
           ||
-          // Action 5: Guest submits answer for current round
+          // Action 5: Guest submits own answer for current round
           (
-            existing().status in ['ready', 'playing']
+            request.auth.uid == existing().guestId
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'guestAnswers', 'status', 'updatedAt'
             ])
           )
           ||
-          // Action 6: Host sends live quick reaction
+          // Action 6: Host sends own live quick reaction
           (
-            existing().status in ['ready', 'playing']
+            request.auth.uid == existing().hostId
+            && existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['hostReaction', 'updatedAt'])
           )
           ||
-          // Action 7: Guest sends live quick reaction
+          // Action 7: Guest sends own live quick reaction
           (
-            existing().status in ['ready', 'playing']
+            request.auth.uid == existing().guestId
+            && existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestReaction', 'updatedAt'])
           )
           ||
-          // Action 8: Forfeit match
+          // Action 8: Participant forfeits own side
           (
-            existing().status in ['ready', 'playing']
+            (request.auth.uid == existing().hostId || request.auth.uid == existing().guestId)
+            && existing().status in ['ready', 'playing']
             && incoming().status == 'forfeited'
-            && (incoming().forfeitedBy == existing().hostId || incoming().forfeitedBy == existing().guestId)
+            && incoming().forfeitedBy == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'forfeitedBy', 'updatedAt'])
           )
           ||
-          // Action 9: Rematch handshake after terminal match state
+          // Action 9a: Host requests rematch
+          (
+            request.auth.uid == existing().hostId
+            && existing().status in ['finished', 'forfeited']
+            && incoming().status == existing().status
+            && incoming().hostRematch == true
+            && incoming().guestRematch == existing().guestRematch
+            && incoming().rematchRoomId == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostRematch', 'updatedAt'])
+          )
+          ||
+          // Action 9b: Guest requests rematch
+          (
+            request.auth.uid == existing().guestId
+            && existing().status in ['finished', 'forfeited']
+            && incoming().status == existing().status
+            && incoming().guestRematch == true
+            && incoming().hostRematch == existing().hostRematch
+            && incoming().rematchRoomId == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestRematch', 'updatedAt'])
+          )
+          ||
+          // Action 9c: Second participant accepts rematch and atomically spawns new room
           (
             existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
+            && existing().rematchRoomId == ''
+            && (
+              (request.auth.uid == existing().hostId && existing().guestRematch == true)
+              || (request.auth.uid == existing().guestId && existing().hostRematch == true)
+            )
+            && incoming().hostRematch == true
+            && incoming().guestRematch == true
+            && isValidId(incoming().rematchRoomId)
+            && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().rematchRoomId))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'hostRematch', 'guestRematch', 'rematchRoomId', 'updatedAt'
             ])
-            && (
-              incoming().rematchRoomId == ''
-              || (
-                isValidId(incoming().rematchRoomId)
-                && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().rematchRoomId))
-              )
-            )
           )
         );
 
@@ -421,18 +517,22 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 3. GLOBAL INSTANSI LEADERBOARD STATS
+    // 3. GLOBAL INSTANSI LEADERBOARD STATS (BOUNDED PAGINATED READS + DELTA CAPS)
     // =========================================================================
 
     match /instansi_stats/{instansiCode} {
-      allow get: if isValidInstansiCode(instansiCode);
-      allow list: if resource.data.elo >= 1000 && request.query.limit <= 30;
+      allow get: if isSignedIn() && isValidInstansiCode(instansiCode);
+      allow list: if isSignedIn()
+        && resource.data.elo >= 1000
+        && request.query.limit <= 15;
 
-      allow create: if isValidInstansiCode(instansiCode)
+      allow create: if isVerified()
+        && isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidInstansiCode(instansiCode)
+      allow update: if isVerified()
+        && isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().code == existing().code
         && incoming().updatedAt == request.time
@@ -454,41 +554,64 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. GUEST PLAYER PROFILES & MATCH HISTORY SUBCOLLECTION
+    // 4. PLAYER PROFILES & MATCH HISTORY (STRICT OWNER-ONLY READ & WRITE)
     // =========================================================================
 
     match /players/{playerId} {
-      allow get: if isValidId(playerId);
+      allow get: if isOwner(playerId) && isValidId(playerId);
       allow list: if false;
 
-      allow create: if isValidId(playerId)
+      allow create: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
         && isValidPlayerProfile(incoming(), playerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(playerId)
+      allow update: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
         && isValidPlayerProfile(incoming(), playerId)
         && incoming().playerId == existing().playerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
-          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
-          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
-          'updatedAt'
-        ]);
+        && (
+          // Action 1: Targeted identity edit (nickname and/or instansi only)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nickname', 'instansiCode', 'updatedAt'
+          ])
+          ||
+          // Action 2: Post-match stats & challenge sync
+          (
+            incoming().gamesPlayed >= existing().gamesPlayed
+            && incoming().wins >= existing().wins
+            && incoming().draws >= existing().draws
+            && incoming().losses >= existing().losses
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+              'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
+              'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
+              'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if false;
 
       match /history/{matchId} {
-        allow get: if isValidId(playerId) && isValidId(matchId);
-        allow list: if isValidId(playerId) && resource.data.playerId == playerId && request.query.limit <= 30;
+        allow get: if isOwner(playerId) && isValidId(playerId) && isValidId(matchId);
+        allow list: if isOwner(playerId)
+          && isValidId(playerId)
+          && resource.data.playerId == request.auth.uid
+          && request.query.limit <= 20;
 
-        allow create: if isValidId(playerId)
+        allow create: if isVerified()
+          && isOwner(playerId)
+          && isValidId(playerId)
           && isValidId(matchId)
           && isValidHistoryRecord(incoming(), playerId, matchId)
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/players/$(playerId));
+          && existsAfter(/databases/$(database)/documents/players/$(playerId));
 
         allow update, delete: if false;
       }

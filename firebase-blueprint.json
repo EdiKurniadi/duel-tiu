@@ -40,7 +40,10 @@
             "figural",
             "kecepatan",
             "umur",
-            "cerita"
+            "aritmatika-sosial",
+            "cerita",
+            "perbandingan-kuantitatif",
+            "kecukupan-data"
           ]
         },
         "status": {
@@ -113,7 +116,10 @@
             "figural",
             "kecepatan",
             "umur",
-            "cerita"
+            "aritmatika-sosial",
+            "cerita",
+            "perbandingan-kuantitatif",
+            "kecukupan-data"
           ]
         },
         "seed": {

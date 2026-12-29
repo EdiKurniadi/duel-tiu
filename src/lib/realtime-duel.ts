@@ -1,20 +1,24 @@
 import {
   collection,
-  deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryDocumentSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
-import { db, handleFirestoreError, OperationType } from "./firebase";
+import { auth, db, handleFirestoreError, OperationType } from "./firebase";
 import {
   createDefaultInstansiRatings,
   getInstansi,
@@ -107,6 +111,7 @@ export interface MatchmakingTicketDoc {
 }
 
 export type RoomRole = "host" | "guest";
+export type FirestoreCursor = QueryDocumentSnapshot<DocumentData> | null;
 
 // =========================================================================
 // DEFENSIVE PAYLOAD SANITIZERS (SYNCHRONIZED WITH firestore.rules)
@@ -115,6 +120,15 @@ export type RoomRole = "host" | "guest";
 const VALID_TOPICS = new Set<string>(DUEL_TOPICS.map((t) => t.id));
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const QUEUE_TTL_MS = 30_000;
+
+function isMissingIndexError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes("requires an index") || msg.includes("failed-precondition");
+}
+
+function getAuthenticatedUid(): string | null {
+  return auth.currentUser?.uid ?? null;
+}
 
 export function clampInt(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
@@ -224,8 +238,95 @@ function makeInitialRoomData(params: {
   };
 }
 
+function buildMutableProfileFields(state: DuelState) {
+  const topicElos: Record<string, number> = {};
+  for (const t of DUEL_TOPICS) {
+    topicElos[t.id] = clampInt(state.topicElos[t.id] ?? 1200, 100, 4000);
+  }
+  const playedTopics = Array.from(
+    new Set(state.playedTopics.filter((t) => VALID_TOPICS.has(t)))
+  ).slice(0, 20);
+  const achievements = Array.from(
+    new Set(state.achievements.map((a) => String(a).slice(0, 32)))
+  ).slice(0, 20);
+  const headToHead: Record<string, { wins: number; losses: number; draws: number }> = {};
+  for (const item of INSTANSI_LIST) {
+    const h = state.headToHead[item.code];
+    if (h) {
+      headToHead[item.code] = {
+        wins: clampInt(h.wins, 0, 100_000),
+        losses: clampInt(h.losses, 0, 100_000),
+        draws: clampInt(h.draws, 0, 100_000),
+      };
+    }
+  }
+
+  return {
+    nickname: sanitizeNickname(state.nickname),
+    instansiCode: sanitizeInstansiCode(state.instansiCode),
+    elo: clampInt(state.elo, 100, 4000),
+    gamesPlayed: clampInt(state.gamesPlayed, 0, 100_000),
+    wins: clampInt(state.wins, 0, 100_000),
+    draws: clampInt(state.draws, 0, 100_000),
+    losses: clampInt(state.losses, 0, 100_000),
+    totalCorrect: clampInt(state.totalCorrect, 0, 500_000),
+    totalQuestions: clampInt(state.totalQuestions, 0, 500_000),
+    currentStreak: clampInt(state.currentStreak, 0, 10_000),
+    bestStreak: clampInt(state.bestStreak, 0, 10_000),
+    topicElos,
+    playedTopics,
+    achievements,
+    headToHead,
+    daily: {
+      dateKey: String(state.daily.dateKey).slice(0, 16),
+      winStreakToday: clampInt(state.daily.winStreakToday, 0, 1000),
+      winTwoStreakDone: Boolean(state.daily.winTwoStreakDone),
+      hotsPlayedToday: clampInt(state.daily.hotsPlayedToday, 0, 1000),
+      hotsDone: Boolean(state.daily.hotsDone),
+      fourOfFiveDone: Boolean(state.daily.fourOfFiveDone),
+    },
+    weekly: {
+      weekKey: String(state.weekly.weekKey).slice(0, 16),
+      rightAnswers: clampInt(state.weekly.rightAnswers, 0, 100_000),
+      rightAnswersDone: Boolean(state.weekly.rightAnswersDone),
+    },
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildHistoryDocPayload(uid: string, item: MatchHistoryItem) {
+  const matchId = sanitizeId(item.id, "m");
+  return {
+    matchId,
+    payload: {
+      playerId: uid,
+      matchId,
+      timestamp: clampInt(item.timestamp, 1, Number.MAX_SAFE_INTEGER),
+      difficulty: sanitizeDifficulty(item.difficulty),
+      topic: sanitizeTopic(item.topic),
+      isRanked: Boolean(item.isRanked),
+      forfeited: Boolean(item.forfeited),
+      matchMode: item.matchMode ?? (item.isRanked ? "online" : "friend"),
+      playerInstansi: sanitizeInstansiCode(item.playerInstansi),
+      opponentName: sanitizeNickname(item.opponentName),
+      opponentInstansi: sanitizeInstansiCode(item.opponentInstansi),
+      opponentElo: clampInt(item.opponentElo, 100, 4000),
+      playerScore: clampInt(item.playerScore, 0, 5),
+      opponentScore: clampInt(item.opponentScore, 0, 5),
+      playerPoints: clampInt(item.playerPoints, 0, 750),
+      opponentPoints: clampInt(item.opponentPoints, 0, 750),
+      playerTimeMs: clampInt(item.playerTimeMs, 0, 600_000),
+      opponentTimeMs: clampInt(item.opponentTimeMs, 0, 600_000),
+      outcome: item.outcome,
+      eloDelta: clampInt(item.eloDelta, -150, 150),
+      instansiDelta: clampInt(item.instansiDelta, -30, 30),
+      createdAt: serverTimestamp(),
+    },
+  };
+}
+
 // =========================================================================
-// 1. RANKED ONLINE MATCHMAKING (ATOMIC CLAIM + STAGED WIDENING)
+// 1. RANKED ONLINE MATCHMAKING (SERVER-SIDE FILTERED QUERY + ATOMIC CLAIM)
 // =========================================================================
 
 async function tryClaimWaitingOpponent(params: {
@@ -236,24 +337,23 @@ async function tryClaimWaitingOpponent(params: {
   preferDifferentInstansi: boolean;
   myTicketId?: string;
 }): Promise<{ roomId: string; role: RoomRole } | null> {
-  const queuePath = "matchmaking_queue";
-  let candidates: MatchmakingTicketDoc[] = [];
+  const uid = getAuthenticatedUid();
+  if (!uid) return null;
 
-  try {
-    const q = query(
-      collection(db, queuePath),
-      where("status", "==", "waiting"),
-      limit(20)
-    );
-    const snap = await getDocs(q);
-    const now = Date.now();
-    snap.forEach((d) => {
+  const queuePath = "matchmaking_queue";
+  const candidates: MatchmakingTicketDoc[] = [];
+  const now = Date.now();
+  const cleanDiff = sanitizeDifficulty(params.difficulty);
+  const cleanTopic = sanitizeTopic(params.topic);
+
+  const collectCandidates = (docs: QueryDocumentSnapshot<DocumentData>[]) => {
+    for (const d of docs) {
       const data = d.data();
       if (
         data.status === "waiting" &&
-        data.playerId !== params.player.playerId &&
-        data.difficulty === params.difficulty &&
-        data.topic === params.topic &&
+        data.playerId !== uid &&
+        data.difficulty === cleanDiff &&
+        data.topic === cleanTopic &&
         typeof data.expiresAtMs === "number" &&
         data.expiresAtMs > now
       ) {
@@ -265,8 +365,8 @@ async function tryClaimWaitingOpponent(params: {
             nickname: String(data.nickname),
             instansiCode: String(data.instansiCode),
             elo: Number(data.elo ?? 1200),
-            difficulty: sanitizeDifficulty(String(data.difficulty)),
-            topic: sanitizeTopic(String(data.topic)),
+            difficulty: cleanDiff,
+            topic: cleanTopic,
             status: "waiting",
             roomId: String(data.roomId ?? ""),
             matchedBy: String(data.matchedBy ?? ""),
@@ -274,14 +374,46 @@ async function tryClaimWaitingOpponent(params: {
           });
         }
       }
-    });
+    }
+  };
+
+  try {
+    // Composite-indexed server-side query (reads only matching live tickets, max 8)
+    const indexedQuery = query(
+      collection(db, queuePath),
+      where("status", "==", "waiting"),
+      where("difficulty", "==", cleanDiff),
+      where("topic", "==", cleanTopic),
+      where("expiresAtMs", ">", now),
+      orderBy("expiresAtMs", "asc"),
+      limit(8)
+    );
+    const snap = await getDocs(indexedQuery);
+    collectCandidates(snap.docs);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, queuePath);
+    if (isMissingIndexError(error)) {
+      console.warn(
+        "Matchmaking composite index not deployed yet; using bounded fallback query.",
+        error
+      );
+      try {
+        const fallbackQuery = query(
+          collection(db, queuePath),
+          where("status", "==", "waiting"),
+          limit(10)
+        );
+        const snap = await getDocs(fallbackQuery);
+        collectCandidates(snap.docs);
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, queuePath);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.LIST, queuePath);
+    }
   }
 
   if (candidates.length === 0) return null;
 
-  // Sort: different instansi first (when preferred), then closest Elo, then oldest expiry
   candidates.sort((a, b) => {
     if (params.preferDifferentInstansi) {
       const aDiffInst = a.instansiCode !== params.player.instansiCode ? 0 : 1;
@@ -293,6 +425,11 @@ async function tryClaimWaitingOpponent(params: {
     if (aEloGap !== bEloGap) return aEloGap - bEloGap;
     return a.expiresAtMs - b.expiresAtMs;
   });
+
+  const cleanMe: PlayerSnapshot = {
+    ...params.player,
+    playerId: uid,
+  };
 
   for (const target of candidates.slice(0, 3)) {
     const newRoomId = sanitizeId(
@@ -316,17 +453,14 @@ async function tryClaimWaitingOpponent(params: {
           return false;
         }
 
-        // If we already hold a waiting ticket, verify it hasn't been claimed by someone else!
+        let deleteMyTicket = false;
         if (myTicketRef) {
           const mySnap = await tx.get(myTicketRef);
           if (mySnap.exists() && mySnap.data().status === "matched") {
             return false;
           }
           if (mySnap.exists() && mySnap.data().status === "waiting") {
-            tx.update(myTicketRef, {
-              status: "cancelled",
-              updatedAt: serverTimestamp(),
-            });
+            deleteMyTicket = true;
           }
         }
 
@@ -343,21 +477,26 @@ async function tryClaimWaitingOpponent(params: {
             roomCode: "",
             mode: "ranked",
             isRanked: true,
-            difficulty: params.difficulty,
-            topic: params.topic,
+            difficulty: cleanDiff,
+            topic: cleanTopic,
             seed: generateSeed(),
             status: "ready",
             host: hostSnap,
-            guest: params.player,
+            guest: cleanMe,
           })
         );
 
         tx.update(targetRef, {
           status: "matched",
           roomId: newRoomId,
-          matchedBy: sanitizeId(params.player.playerId, "g"),
+          matchedBy: uid,
           updatedAt: serverTimestamp(),
         });
+
+        // Clean up our own waiting ticket atomically in the same transaction
+        if (myTicketRef && deleteMyTicket) {
+          tx.delete(myTicketRef);
+        }
 
         return true;
       });
@@ -366,7 +505,6 @@ async function tryClaimWaitingOpponent(params: {
         return { roomId: newRoomId, role: "guest" };
       }
     } catch {
-      // Contention with another claimer — try next candidate
       continue;
     }
   }
@@ -382,14 +520,18 @@ export async function startRankedQueueSearch(params: {
   | { matched: true; roomId: string; role: RoomRole }
   | { matched: false; ticketId: string }
 > {
+  const uid = getAuthenticatedUid();
+  if (!uid) {
+    throw new Error("Autentikasi Google diperlukan untuk matchmaking online.");
+  }
+
   const cleanPlayer: PlayerSnapshot = {
-    playerId: sanitizeId(params.player.playerId, "g"),
+    playerId: uid,
     nickname: sanitizeNickname(params.player.nickname),
     instansiCode: sanitizeInstansiCode(params.player.instansiCode),
     elo: clampInt(params.player.elo, 100, 4000),
   };
 
-  // Stage 1 immediate check: ±150 Elo, prefer different instansi
   const instant = await tryClaimWaitingOpponent({
     player: cleanPlayer,
     difficulty: params.difficulty,
@@ -401,7 +543,6 @@ export async function startRankedQueueSearch(params: {
     return { matched: true, roomId: instant.roomId, role: instant.role };
   }
 
-  // Enqueue own waiting ticket
   const ticketId = sanitizeId(
     `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     "q"
@@ -409,7 +550,7 @@ export async function startRankedQueueSearch(params: {
   const ticketPath = `matchmaking_queue/${ticketId}`;
   try {
     await setDoc(doc(db, "matchmaking_queue", ticketId), {
-      playerId: cleanPlayer.playerId,
+      playerId: uid,
       nickname: cleanPlayer.nickname,
       instansiCode: cleanPlayer.instansiCode,
       elo: cleanPlayer.elo,
@@ -435,8 +576,11 @@ export async function rescanRankedQueueWide(params: {
   topic: DuelTopicFilter;
   myTicketId: string;
 }): Promise<{ roomId: string; role: RoomRole } | null> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return null;
+
   const cleanPlayer: PlayerSnapshot = {
-    playerId: sanitizeId(params.player.playerId, "g"),
+    playerId: uid,
     nickname: sanitizeNickname(params.player.nickname),
     instansiCode: sanitizeInstansiCode(params.player.instansiCode),
     elo: clampInt(params.player.elo, 100, 4000),
@@ -478,32 +622,27 @@ export function subscribeQueueTicket(
   );
 }
 
+// Single atomic delete when ticket is still waiting (eliminates redundant update + delete)
 export async function cancelQueueTicket(ticketId: string): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
   const ref = doc(db, "matchmaking_queue", ticketId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
-      if (snap.data().status === "waiting") {
-        tx.update(ref, {
-          status: "cancelled",
-          updatedAt: serverTimestamp(),
-        });
+      const data = snap.data();
+      if (data.playerId === uid && data.status !== "matched") {
+        tx.delete(ref);
       }
     });
-    // Best-effort cleanup of cancelled ticket doc
-    try {
-      await deleteDoc(ref);
-    } catch {
-      // Ignore if already claimed/deleted
-    }
   } catch {
     // Ignore benign cancellation races
   }
 }
 
 // =========================================================================
-// 2. LIVE FRIEND ROOMS (CREATE / JOIN BY CODE OR INVITE LINK)
+// 2. LIVE FRIEND ROOMS (DIRECT DOC ADDRESSING — ZERO COLLECTION LIST READS)
 // =========================================================================
 
 export async function createLiveFriendRoom(params: {
@@ -511,8 +650,13 @@ export async function createLiveFriendRoom(params: {
   difficulty: DuelDifficulty;
   topic: DuelTopicFilter;
 }): Promise<{ roomId: string; roomCode: string }> {
+  const uid = getAuthenticatedUid();
+  if (!uid) {
+    throw new Error("Masuk dengan Google terlebih dahulu untuk membuat ruang duel live.");
+  }
+
   const cleanHost: PlayerSnapshot = {
-    playerId: sanitizeId(params.host.playerId, "g"),
+    playerId: uid,
     nickname: sanitizeNickname(params.host.nickname),
     instansiCode: sanitizeInstansiCode(params.host.instansiCode),
     elo: clampInt(params.host.elo, 100, 4000),
@@ -524,25 +668,29 @@ export async function createLiveFriendRoom(params: {
     const roomRef = doc(db, "duel_rooms", roomId);
 
     try {
-      const existingSnap = await getDoc(roomRef);
-      if (existingSnap.exists()) continue;
+      const created = await runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(roomRef);
+        if (existingSnap.exists()) return false;
+        tx.set(
+          roomRef,
+          makeInitialRoomData({
+            roomCode,
+            mode: "friend",
+            isRanked: false,
+            difficulty: params.difficulty,
+            topic: params.topic,
+            seed: generateSeed(),
+            status: "waiting",
+            host: cleanHost,
+            guest: null,
+          })
+        );
+        return true;
+      });
 
-      await setDoc(
-        roomRef,
-        makeInitialRoomData({
-          roomCode,
-          mode: "friend",
-          isRanked: false,
-          difficulty: params.difficulty,
-          topic: params.topic,
-          seed: generateSeed(),
-          status: "waiting",
-          host: cleanHost,
-          guest: null,
-        })
-      );
-
-      return { roomId, roomCode };
+      if (created) {
+        return { roomId, roomCode };
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `duel_rooms/${roomId}`);
     }
@@ -555,6 +703,11 @@ export async function joinLiveFriendRoom(params: {
   rawCodeOrUrl: string;
   guest: PlayerSnapshot;
 }): Promise<{ ok: true; roomId: string; roomCode: string } | { ok: false; message: string }> {
+  const uid = getAuthenticatedUid();
+  if (!uid) {
+    return { ok: false, message: "Masuk dengan Google terlebih dahulu untuk bergabung ke ruang live." };
+  }
+
   const normalizedCode = normalizeFriendRoomCode(params.rawCodeOrUrl);
   if (!normalizedCode) {
     return { ok: false, message: "Format kode ruang tidak valid. Contoh: TIU-7K4M." };
@@ -563,7 +716,7 @@ export async function joinLiveFriendRoom(params: {
   const roomId = roomCodeToDocId(normalizedCode);
   const roomRef = doc(db, "duel_rooms", roomId);
   const cleanGuest: PlayerSnapshot = {
-    playerId: sanitizeId(params.guest.playerId, "g"),
+    playerId: uid,
     nickname: sanitizeNickname(params.guest.nickname),
     instansiCode: sanitizeInstansiCode(params.guest.instansiCode),
     elo: clampInt(params.guest.elo, 100, 4000),
@@ -579,10 +732,10 @@ export async function joinLiveFriendRoom(params: {
       if (data.status === "cancelled") {
         return { ok: false as const, message: "Ruang ini sudah dibatalkan oleh pembuatnya." };
       }
-      if (data.hostId === cleanGuest.playerId) {
+      if (data.hostId === uid) {
         return {
           ok: false as const,
-          message: "Kamu tidak bisa bergabung ke ruang buatanmu sendiri di perangkat yang sama.",
+          message: "Kamu tidak bisa bergabung ke ruang buatanmu sendiri dengan akun yang sama.",
         };
       }
       if (data.status !== "waiting" || (typeof data.guestId === "string" && data.guestId.length > 0)) {
@@ -590,7 +743,7 @@ export async function joinLiveFriendRoom(params: {
       }
 
       tx.update(roomRef, {
-        guestId: cleanGuest.playerId,
+        guestId: uid,
         guestName: cleanGuest.nickname,
         guestInstansi: cleanGuest.instansiCode,
         guestElo: cleanGuest.elo,
@@ -613,12 +766,15 @@ export async function joinLiveFriendRoom(params: {
 }
 
 export async function cancelLiveFriendRoom(roomId: string): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
   const roomRef = doc(db, "duel_rooms", roomId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
-      if (snap.data().status === "waiting") {
+      const data = snap.data();
+      if (data.hostId === uid && data.status === "waiting") {
         tx.update(roomRef, {
           status: "cancelled",
           updatedAt: serverTimestamp(),
@@ -695,6 +851,7 @@ export async function submitLiveRoomAnswer(params: {
   roundIdx: number;
   answer: RoomAnswerRecord;
 }): Promise<void> {
+  if (!getAuthenticatedUid()) return;
   const fieldKey = params.role === "host" ? "hostAnswers" : "guestAnswers";
   const idxKey = String(clampInt(params.roundIdx, 0, 4));
   const path = `duel_rooms/${params.roomId}`;
@@ -715,16 +872,19 @@ export async function submitLiveRoomAnswer(params: {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    // Do not crash active game if room already transitioned to finished/forfeited
     console.warn("submitLiveRoomAnswer skipped:", path, error);
   }
 }
 
+// Host-only intermediate round writes cut live room round writes by 50%
 export async function advanceLiveRoomRound(params: {
   roomId: string;
+  role: RoomRole;
   nextRound: number;
   finish?: boolean;
 }): Promise<void> {
+  if (!getAuthenticatedUid()) return;
+  if (!params.finish && params.role !== "host") return;
   try {
     await updateDoc(doc(db, "duel_rooms", params.roomId), {
       status: params.finish ? "finished" : "playing",
@@ -733,7 +893,7 @@ export async function advanceLiveRoomRound(params: {
       updatedAt: serverTimestamp(),
     });
   } catch {
-    // Benign race if opponent already advanced the round
+    // Benign race if opponent already finalized the room
   }
 }
 
@@ -743,6 +903,7 @@ export async function sendLiveRoomReaction(params: {
   text: string;
   seq: number;
 }): Promise<void> {
+  if (!getAuthenticatedUid()) return;
   const field = params.role === "host" ? "hostReaction" : "guestReaction";
   try {
     await updateDoc(doc(db, "duel_rooms", params.roomId), {
@@ -757,11 +918,13 @@ export async function sendLiveRoomReaction(params: {
   }
 }
 
-export async function forfeitLiveRoom(roomId: string, playerId: string): Promise<void> {
+export async function forfeitLiveRoom(roomId: string): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
   try {
     await updateDoc(doc(db, "duel_rooms", roomId), {
       status: "forfeited",
-      forfeitedBy: sanitizeId(playerId, "g"),
+      forfeitedBy: uid,
       updatedAt: serverTimestamp(),
     });
   } catch {
@@ -773,6 +936,9 @@ export async function requestLiveRematch(params: {
   roomId: string;
   role: RoomRole;
 }): Promise<{ nextRoomId: string | null }> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return { nextRoomId: null };
+
   const roomRef = doc(db, "duel_rooms", params.roomId);
   const newRoomId = sanitizeId(
     `rm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -847,173 +1013,289 @@ export async function requestLiveRematch(params: {
 }
 
 // =========================================================================
-// 4. GLOBAL REAL-TIME INSTANSI LEADERBOARD
+// 4. GLOBAL INSTANSI LEADERBOARD (ON-DEMAND TOP-5 & CURSOR-PAGINATED READS)
 // =========================================================================
 
-export function subscribeGlobalInstansiStats(
-  onUpdate: (ratings: Record<string, InstansiRatingEntry>) => void,
-  onError?: (err: unknown) => void
-): Unsubscribe {
-  const path = "instansi_stats";
-  const q = query(
-    collection(db, path),
-    where("elo", ">=", 1000),
-    limit(25)
-  );
-
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const merged = createDefaultInstansiRatings();
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        const code = String(data.code ?? docSnap.id);
-        if (!INSTANSI_MAP[code]) return;
-        merged[code] = {
-          elo: clampInt(Number(data.elo ?? getInstansi(code).baseElo), 1000, 3000),
-          matches: clampInt(Number(data.matches ?? 0), 0, 10_000_000),
-          correctAnswers: clampInt(Number(data.correctAnswers ?? 0), 0, 50_000_000),
-          totalQuestions: clampInt(Number(data.totalQuestions ?? 0), 0, 50_000_000),
-        };
-      });
-      onUpdate(merged);
+function parseInstansiStatDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData | undefined }
+): { code: string; entry: InstansiRatingEntry } | null {
+  const data = docSnap.data();
+  if (!data) return null;
+  const code = String(data.code ?? docSnap.id);
+  if (!INSTANSI_MAP[code]) return null;
+  return {
+    code,
+    entry: {
+      elo: clampInt(Number(data.elo ?? getInstansi(code).baseElo), 1000, 3000),
+      matches: clampInt(Number(data.matches ?? 0), 0, 10_000_000),
+      correctAnswers: clampInt(Number(data.correctAnswers ?? 0), 0, 50_000_000),
+      totalQuestions: clampInt(Number(data.totalQuestions ?? 0), 0, 50_000_000),
     },
-    (error) => {
-      onError?.(error);
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch {
-        // Logged via handleFirestoreError
-      }
-    }
-  );
+  };
 }
 
-export async function recordGlobalInstansiMatch(params: {
-  instansiCode: string;
-  eloDelta: number;
-  isWin: boolean;
-  correctAnswers: number;
-  totalQuestions: number;
-}): Promise<void> {
-  const code = sanitizeInstansiCode(params.instansiCode);
-  const clampedDelta = clampInt(params.eloDelta, -25, 25);
-  const correct = clampInt(params.correctAnswers, 0, 5);
-  const totalQ = clampInt(params.totalQuestions, 0, 5);
-  const ref = doc(db, "instansi_stats", code);
+// Reads ONLY Top 5 for Lobby sidebar (+ 1 single-doc get if user's instansi is outside Top 5)
+export async function fetchLobbyTopInstansi(
+  userInstansiCode: string
+): Promise<Record<string, InstansiRatingEntry>> {
+  if (!getAuthenticatedUid()) return {};
+  const path = "instansi_stats";
+  const updates: Record<string, InstansiRatingEntry> = {};
 
   try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) {
-        const defaults = createDefaultInstansiRatings()[code];
-        const baseMatches = defaults?.matches ?? 320;
-        const baseCorrect = defaults?.correctAnswers ?? Math.round(baseMatches * 5 * 0.6);
-        const baseTotalQ = defaults?.totalQuestions ?? baseMatches * 5;
-        const baseElo = getInstansi(code).baseElo;
-        tx.set(ref, {
-          code,
-          elo: clampInt(baseElo + clampedDelta, 1000, 3000),
-          matches: clampInt(baseMatches + 1, 0, 10_000_000),
-          wins: clampInt(Math.round(baseMatches * 0.5) + (params.isWin ? 1 : 0), 0, 10_000_000),
-          correctAnswers: clampInt(baseCorrect + correct, 0, 50_000_000),
-          totalQuestions: clampInt(baseTotalQ + totalQ, 0, 50_000_000),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const cur = snap.data();
-        const curElo = clampInt(Number(cur.elo ?? getInstansi(code).baseElo), 1000, 3000);
-        const curMatches = clampInt(Number(cur.matches ?? 0), 0, 10_000_000);
-        const curWins = clampInt(Number(cur.wins ?? 0), 0, 10_000_000);
-        const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, 50_000_000);
-        const curTotalQ = clampInt(Number(cur.totalQuestions ?? 0), 0, 50_000_000);
-        tx.update(ref, {
-          elo: clampInt(curElo + clampedDelta, 1000, 3000),
-          matches: clampInt(curMatches + 1, 0, 10_000_000),
-          wins: clampInt(curWins + (params.isWin ? 1 : 0), 0, 10_000_000),
-          correctAnswers: clampInt(curCorrect + correct, 0, 50_000_000),
-          totalQuestions: clampInt(curTotalQ + totalQ, 0, 50_000_000),
-          updatedAt: serverTimestamp(),
-        });
-      }
+    const topQuery = query(
+      collection(db, path),
+      where("elo", ">=", 1000),
+      orderBy("elo", "desc"),
+      orderBy(documentId(), "asc"),
+      limit(5)
+    );
+    const snap = await getDocs(topQuery);
+    snap.forEach((docSnap) => {
+      const parsed = parseInstansiStatDoc(docSnap);
+      if (parsed) updates[parsed.code] = parsed.entry;
     });
   } catch (error) {
-    console.warn("recordGlobalInstansiMatch failed:", code, error);
+    if (isMissingIndexError(error)) {
+      console.warn(
+        "instansi_stats composite index not deployed yet; using bounded fallback query.",
+        error
+      );
+      try {
+        const fallbackQ = query(collection(db, path), where("elo", ">=", 1000), limit(5));
+        const snap = await getDocs(fallbackQ);
+        snap.forEach((docSnap) => {
+          const parsed = parseInstansiStatDoc(docSnap);
+          if (parsed) updates[parsed.code] = parsed.entry;
+        });
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
+
+  const cleanCode = sanitizeInstansiCode(userInstansiCode);
+  if (!updates[cleanCode]) {
+    try {
+      const ownSnap = await getDoc(doc(db, path, cleanCode));
+      if (ownSnap.exists()) {
+        const parsed = parseInstansiStatDoc(ownSnap);
+        if (parsed) updates[parsed.code] = parsed.entry;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `${path}/${cleanCode}`);
+    }
+  }
+
+  return updates;
+}
+
+// Deterministic cursor-paginated leaderboard reads for the Peringkat tab (10 docs/page)
+export async function fetchInstansiLeaderboardPage(params: {
+  cursor: FirestoreCursor;
+  pageSize?: number;
+}): Promise<{
+  entries: Record<string, InstansiRatingEntry>;
+  fetchedCount: number;
+  nextCursor: FirestoreCursor;
+  hasMore: boolean;
+}> {
+  if (!getAuthenticatedUid()) {
+    return { entries: {}, fetchedCount: 0, nextCursor: null, hasMore: false };
+  }
+
+  const path = "instansi_stats";
+  const pageLimit = clampInt(params.pageSize ?? 10, 1, 15);
+  const entries: Record<string, InstansiRatingEntry> = {};
+
+  try {
+    const constraints = [
+      where("elo", ">=", 1000),
+      orderBy("elo", "desc"),
+      orderBy(documentId(), "asc"),
+      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      limit(pageLimit),
+    ];
+    const snap = await getDocs(query(collection(db, path), ...constraints));
+    snap.forEach((docSnap) => {
+      const parsed = parseInstansiStatDoc(docSnap);
+      if (parsed) entries[parsed.code] = parsed.entry;
+    });
+    const lastDoc = snap.docs[snap.docs.length - 1] ?? null;
+    return {
+      entries,
+      fetchedCount: snap.docs.length,
+      nextCursor: lastDoc,
+      hasMore: snap.docs.length === pageLimit,
+    };
+  } catch (error) {
+    if (isMissingIndexError(error) && !params.cursor) {
+      console.warn(
+        "instansi_stats pagination index not deployed yet; using bounded fallback query.",
+        error
+      );
+      try {
+        const snap = await getDocs(
+          query(collection(db, path), where("elo", ">=", 1000), limit(pageLimit))
+        );
+        snap.forEach((docSnap) => {
+          const parsed = parseInstansiStatDoc(docSnap);
+          if (parsed) entries[parsed.code] = parsed.entry;
+        });
+        return {
+          entries,
+          fetchedCount: snap.docs.length,
+          nextCursor: null,
+          hasMore: false,
+        };
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 // =========================================================================
-// 5. GUEST PLAYER PROFILE & HISTORY CLOUD SYNC
+// 5. OWNER-ONLY PLAYER PROFILE, LAZY PAGINATED HISTORY & ATOMIC MATCH COMMIT
 // =========================================================================
 
-export async function syncPlayerProfileToCloud(state: DuelState): Promise<void> {
-  if (!state.hasOnboarded) return;
-  const playerId = sanitizeId(state.guestId, "g");
-  const ref = doc(db, "players", playerId);
+// Single-doc read on sign-in (does NOT eagerly read match history subcollection)
+export async function fetchPlayerProfileFromCloud(
+  uid: string
+): Promise<Partial<DuelState> | null> {
+  const authedUid = getAuthenticatedUid();
+  if (!authedUid || authedUid !== uid) return null;
 
-  // Sanitize bounded maps/lists to guarantee rules synchronicity
-  const topicElos: Record<string, number> = {};
-  for (const t of DUEL_TOPICS) {
-    topicElos[t.id] = clampInt(state.topicElos[t.id] ?? 1200, 100, 4000);
+  const path = `players/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, "players", uid));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      nickname: sanitizeNickname(String(d.nickname ?? "PejuangSKD")),
+      instansiCode: sanitizeInstansiCode(String(d.instansiCode ?? "kemenkeu")),
+      elo: clampInt(Number(d.elo ?? 1200), 100, 4000),
+      gamesPlayed: clampInt(Number(d.gamesPlayed ?? 0), 0, 100_000),
+      wins: clampInt(Number(d.wins ?? 0), 0, 100_000),
+      draws: clampInt(Number(d.draws ?? 0), 0, 100_000),
+      losses: clampInt(Number(d.losses ?? 0), 0, 100_000),
+      totalCorrect: clampInt(Number(d.totalCorrect ?? 0), 0, 500_000),
+      totalQuestions: clampInt(Number(d.totalQuestions ?? 0), 0, 500_000),
+      currentStreak: clampInt(Number(d.currentStreak ?? 0), 0, 10_000),
+      bestStreak: clampInt(Number(d.bestStreak ?? 0), 0, 10_000),
+      topicElos: (d.topicElos as Record<string, number>) ?? undefined,
+      playedTopics: Array.isArray(d.playedTopics) ? (d.playedTopics as string[]) : undefined,
+      achievements: Array.isArray(d.achievements) ? (d.achievements as string[]) : undefined,
+      headToHead:
+        d.headToHead && typeof d.headToHead === "object"
+          ? (d.headToHead as DuelState["headToHead"])
+          : undefined,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
-  const playedTopics = Array.from(new Set(state.playedTopics.filter((t) => VALID_TOPICS.has(t)))).slice(
-    0,
-    20
-  );
-  const achievements = Array.from(new Set(state.achievements.map((a) => String(a).slice(0, 32)))).slice(
-    0,
-    20
-  );
-  const headToHead: Record<string, { wins: number; losses: number; draws: number }> = {};
-  for (const item of INSTANSI_LIST) {
-    const h = state.headToHead[item.code];
-    if (h) {
-      headToHead[item.code] = {
-        wins: clampInt(h.wins, 0, 100_000),
-        losses: clampInt(h.losses, 0, 100_000),
-        draws: clampInt(h.draws, 0, 100_000),
-      };
-    }
-  }
+}
 
-  const mutableFields = {
-    nickname: sanitizeNickname(state.nickname),
-    instansiCode: sanitizeInstansiCode(state.instansiCode),
-    elo: clampInt(state.elo, 100, 4000),
-    gamesPlayed: clampInt(state.gamesPlayed, 0, 100_000),
-    wins: clampInt(state.wins, 0, 100_000),
-    draws: clampInt(state.draws, 0, 100_000),
-    losses: clampInt(state.losses, 0, 100_000),
-    totalCorrect: clampInt(state.totalCorrect, 0, 500_000),
-    totalQuestions: clampInt(state.totalQuestions, 0, 500_000),
-    currentStreak: clampInt(state.currentStreak, 0, 10_000),
-    bestStreak: clampInt(state.bestStreak, 0, 10_000),
-    topicElos,
-    playedTopics,
-    achievements,
-    headToHead,
-    daily: {
-      dateKey: String(state.daily.dateKey).slice(0, 16),
-      winStreakToday: clampInt(state.daily.winStreakToday, 0, 1000),
-      winTwoStreakDone: Boolean(state.daily.winTwoStreakDone),
-      hotsPlayedToday: clampInt(state.daily.hotsPlayedToday, 0, 1000),
-      hotsDone: Boolean(state.daily.hotsDone),
-      fourOfFiveDone: Boolean(state.daily.fourOfFiveDone),
-    },
-    weekly: {
-      weekKey: String(state.weekly.weekKey).slice(0, 16),
-      rightAnswers: clampInt(state.weekly.rightAnswers, 0, 100_000),
-      rightAnswersDone: Boolean(state.weekly.rightAnswersDone),
-    },
-    updatedAt: serverTimestamp(),
+function parseHistoryDoc(docSnap: QueryDocumentSnapshot<DocumentData>): MatchHistoryItem {
+  const h = docSnap.data();
+  return {
+    id: String(h.matchId ?? docSnap.id),
+    timestamp: Number(h.timestamp ?? 0),
+    difficulty: sanitizeDifficulty(String(h.difficulty)),
+    topic: sanitizeTopic(String(h.topic)),
+    isRanked: Boolean(h.isRanked),
+    forfeited: Boolean(h.forfeited),
+    matchMode:
+      h.matchMode === "online" || h.matchMode === "bot" || h.matchMode === "friend"
+        ? h.matchMode
+        : undefined,
+    playerInstansi: sanitizeInstansiCode(String(h.playerInstansi)),
+    opponentName: sanitizeNickname(String(h.opponentName)),
+    opponentInstansi: sanitizeInstansiCode(String(h.opponentInstansi)),
+    opponentElo: Number(h.opponentElo ?? 1200),
+    playerScore: Number(h.playerScore ?? 0),
+    opponentScore: Number(h.opponentScore ?? 0),
+    playerPoints: Number(h.playerPoints ?? 0),
+    opponentPoints: Number(h.opponentPoints ?? 0),
+    playerTimeMs: Number(h.playerTimeMs ?? 0),
+    opponentTimeMs: Number(h.opponentTimeMs ?? 0),
+    outcome: h.outcome === "win" || h.outcome === "loss" ? h.outcome : "draw",
+    eloDelta: Number(h.eloDelta ?? 0),
+    instansiDelta: Number(h.instansiDelta ?? 0),
   };
+}
+
+// Lazy-loaded, server-ordered, cursor-paginated match history (10 items/page)
+export async function fetchPlayerHistoryPage(params: {
+  uid: string;
+  cursor: FirestoreCursor;
+  pageSize?: number;
+}): Promise<{
+  items: MatchHistoryItem[];
+  nextCursor: FirestoreCursor;
+  hasMore: boolean;
+}> {
+  const authedUid = getAuthenticatedUid();
+  if (!authedUid || authedUid !== params.uid) {
+    return { items: [], nextCursor: null, hasMore: false };
+  }
+
+  const pageLimit = clampInt(params.pageSize ?? 10, 1, 20);
+  const path = `players/${params.uid}/history`;
+
+  try {
+    const constraints = [
+      where("playerId", "==", params.uid),
+      orderBy("timestamp", "desc"),
+      orderBy(documentId(), "desc"),
+      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      limit(pageLimit),
+    ];
+    const snap = await getDocs(query(collection(db, path), ...constraints));
+    const items = snap.docs.map(parseHistoryDoc);
+    const lastDoc = snap.docs[snap.docs.length - 1] ?? null;
+    return {
+      items,
+      nextCursor: lastDoc,
+      hasMore: snap.docs.length === pageLimit,
+    };
+  } catch (error) {
+    if (isMissingIndexError(error) && !params.cursor) {
+      console.warn(
+        "Player history composite index not deployed yet; using bounded fallback query.",
+        error
+      );
+      try {
+        const snap = await getDocs(
+          query(collection(db, path), where("playerId", "==", params.uid), limit(pageLimit))
+        );
+        const items = snap.docs.map(parseHistoryDoc).sort((a, b) => b.timestamp - a.timestamp);
+        return { items, nextCursor: null, hasMore: false };
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// Initial profile creation or full sync (used on sign-in / onboarding)
+export async function syncPlayerProfileToCloud(state: DuelState): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid || !state.hasOnboarded) return;
+
+  const ref = doc(db, "players", uid);
+  const mutableFields = buildMutableProfileFields(state);
 
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         tx.set(ref, {
-          playerId,
+          playerId: uid,
           ...mutableFields,
           createdAt: serverTimestamp(),
         });
@@ -1022,119 +1304,137 @@ export async function syncPlayerProfileToCloud(state: DuelState): Promise<void> 
       }
     });
   } catch (error) {
-    console.warn("syncPlayerProfileToCloud skipped:", error);
+    handleFirestoreError(error, OperationType.WRITE, `players/${uid}`);
   }
 }
 
-export async function saveMatchHistoryToCloud(
-  guestId: string,
-  item: MatchHistoryItem
+// Targeted partial update for nickname/instansi edits (avoids rewriting all 20 fields)
+export async function updatePlayerIdentityFields(
+  state: DuelState,
+  patch: { nickname?: string; instansiCode?: string }
 ): Promise<void> {
-  const playerId = sanitizeId(guestId, "g");
-  const matchId = sanitizeId(item.id, "m");
-  const ref = doc(db, "players", playerId, "history", matchId);
+  const uid = getAuthenticatedUid();
+  if (!uid || !state.hasOnboarded) return;
+
+  const ref = doc(db, "players", uid);
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.nickname !== undefined) {
+    payload.nickname = sanitizeNickname(patch.nickname);
+  }
+  if (patch.instansiCode !== undefined) {
+    payload.instansiCode = sanitizeInstansiCode(patch.instansiCode);
+  }
+
   try {
-    await setDoc(ref, {
-      playerId,
-      matchId,
-      timestamp: clampInt(item.timestamp, 1, Number.MAX_SAFE_INTEGER),
-      difficulty: sanitizeDifficulty(item.difficulty),
-      topic: sanitizeTopic(item.topic),
-      isRanked: Boolean(item.isRanked),
-      forfeited: Boolean(item.forfeited),
-      matchMode: item.matchMode ?? (item.isRanked ? "online" : "friend"),
-      playerInstansi: sanitizeInstansiCode(item.playerInstansi),
-      opponentName: sanitizeNickname(item.opponentName),
-      opponentInstansi: sanitizeInstansiCode(item.opponentInstansi),
-      opponentElo: clampInt(item.opponentElo, 100, 4000),
-      playerScore: clampInt(item.playerScore, 0, 5),
-      opponentScore: clampInt(item.opponentScore, 0, 5),
-      playerPoints: clampInt(item.playerPoints, 0, 750),
-      opponentPoints: clampInt(item.opponentPoints, 0, 750),
-      playerTimeMs: clampInt(item.playerTimeMs, 0, 600_000),
-      opponentTimeMs: clampInt(item.opponentTimeMs, 0, 600_000),
-      outcome: item.outcome,
-      eloDelta: clampInt(item.eloDelta, -150, 150),
-      instansiDelta: clampInt(item.instansiDelta, -30, 30),
-      createdAt: serverTimestamp(),
+    await updateDoc(ref, payload);
+  } catch (error) {
+    // If profile doc doesn't exist yet (e.g. brand-new Google account), create it cleanly
+    const msg = error instanceof Error ? error.message.toLowerCase() : "";
+    if (msg.includes("no document to update") || msg.includes("not-found")) {
+      await syncPlayerProfileToCloud(state);
+      return;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `players/${uid}`);
+  }
+}
+
+export interface InstansiMatchDelta {
+  instansiCode: string;
+  eloDelta: number;
+  isWin: boolean;
+  correctAnswers: number;
+  totalQuestions: number;
+}
+
+// Single atomic transaction batching profile update + history create + instansi_stats update(s)
+export async function commitMatchCompletion(params: {
+  state: DuelState;
+  historyItem: MatchHistoryItem;
+  instansiUpdates: InstansiMatchDelta[];
+}): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid || !params.state.hasOnboarded) return;
+
+  const playerRef = doc(db, "players", uid);
+  const { matchId, payload: historyPayload } = buildHistoryDocPayload(uid, params.historyItem);
+  const historyRef = doc(db, "players", uid, "history", matchId);
+  const mutableFields = buildMutableProfileFields(params.state);
+
+  // Deduplicate instansi updates by code (prevents double-writing same doc in one transaction)
+  const dedupedInstansi: InstansiMatchDelta[] = [];
+  const seenCodes = new Set<string>();
+  for (const upd of params.instansiUpdates) {
+    const code = sanitizeInstansiCode(upd.instansiCode);
+    if (seenCodes.has(code)) continue;
+    seenCodes.add(code);
+    dedupedInstansi.push({ ...upd, instansiCode: code });
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      // 1. ALL reads first (Firestore transaction requirement)
+      const playerSnap = await tx.get(playerRef);
+      const instansiSnaps = await Promise.all(
+        dedupedInstansi.map(async (upd) => ({
+          upd,
+          ref: doc(db, "instansi_stats", upd.instansiCode),
+          snap: await tx.get(doc(db, "instansi_stats", upd.instansiCode)),
+        }))
+      );
+
+      // 2. ALL writes atomically in one commit
+      if (!playerSnap.exists()) {
+        tx.set(playerRef, {
+          playerId: uid,
+          ...mutableFields,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(playerRef, mutableFields);
+      }
+
+      tx.set(historyRef, historyPayload);
+
+      for (const { upd, ref, snap } of instansiSnaps) {
+        const code = upd.instansiCode;
+        const clampedDelta = clampInt(upd.eloDelta, -25, 25);
+        const correct = clampInt(upd.correctAnswers, 0, 5);
+        const totalQ = clampInt(upd.totalQuestions, 0, 5);
+
+        if (!snap.exists()) {
+          const defaults = createDefaultInstansiRatings()[code];
+          const baseMatches = defaults?.matches ?? 320;
+          const baseCorrect = defaults?.correctAnswers ?? Math.round(baseMatches * 5 * 0.6);
+          const baseTotalQ = defaults?.totalQuestions ?? baseMatches * 5;
+          const baseElo = getInstansi(code).baseElo;
+          tx.set(ref, {
+            code,
+            elo: clampInt(baseElo + clampedDelta, 1000, 3000),
+            matches: clampInt(baseMatches + 1, 0, 10_000_000),
+            wins: clampInt(Math.round(baseMatches * 0.5) + (upd.isWin ? 1 : 0), 0, 10_000_000),
+            correctAnswers: clampInt(baseCorrect + correct, 0, 50_000_000),
+            totalQuestions: clampInt(baseTotalQ + totalQ, 0, 50_000_000),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const cur = snap.data();
+          const curElo = clampInt(Number(cur.elo ?? getInstansi(code).baseElo), 1000, 3000);
+          const curMatches = clampInt(Number(cur.matches ?? 0), 0, 10_000_000);
+          const curWins = clampInt(Number(cur.wins ?? 0), 0, 10_000_000);
+          const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, 50_000_000);
+          const curTotalQ = clampInt(Number(cur.totalQuestions ?? 0), 0, 50_000_000);
+          tx.update(ref, {
+            elo: clampInt(curElo + clampedDelta, 1000, 3000),
+            matches: clampInt(curMatches + 1, 0, 10_000_000),
+            wins: clampInt(curWins + (upd.isWin ? 1 : 0), 0, 10_000_000),
+            correctAnswers: clampInt(curCorrect + correct, 0, 50_000_000),
+            totalQuestions: clampInt(curTotalQ + totalQ, 0, 50_000_000),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
     });
   } catch (error) {
-    console.warn("saveMatchHistoryToCloud skipped:", error);
+    handleFirestoreError(error, OperationType.WRITE, `players/${uid}`);
   }
-}
-
-export async function hydratePlayerFromCloud(
-  guestId: string
-): Promise<{ profile: Partial<DuelState> | null; history: MatchHistoryItem[] }> {
-  const playerId = sanitizeId(guestId, "g");
-  let profile: Partial<DuelState> | null = null;
-  let history: MatchHistoryItem[] = [];
-
-  try {
-    const snap = await getDoc(doc(db, "players", playerId));
-    if (snap.exists()) {
-      const d = snap.data();
-      profile = {
-        nickname: sanitizeNickname(String(d.nickname ?? "PejuangSKD")),
-        instansiCode: sanitizeInstansiCode(String(d.instansiCode ?? "kemenkeu")),
-        elo: clampInt(Number(d.elo ?? 1200), 100, 4000),
-        gamesPlayed: clampInt(Number(d.gamesPlayed ?? 0), 0, 100_000),
-        wins: clampInt(Number(d.wins ?? 0), 0, 100_000),
-        draws: clampInt(Number(d.draws ?? 0), 0, 100_000),
-        losses: clampInt(Number(d.losses ?? 0), 0, 100_000),
-        totalCorrect: clampInt(Number(d.totalCorrect ?? 0), 0, 500_000),
-        totalQuestions: clampInt(Number(d.totalQuestions ?? 0), 0, 500_000),
-        currentStreak: clampInt(Number(d.currentStreak ?? 0), 0, 10_000),
-        bestStreak: clampInt(Number(d.bestStreak ?? 0), 0, 10_000),
-        topicElos: (d.topicElos as Record<string, number>) ?? undefined,
-        playedTopics: Array.isArray(d.playedTopics) ? (d.playedTopics as string[]) : undefined,
-        achievements: Array.isArray(d.achievements) ? (d.achievements as string[]) : undefined,
-        headToHead:
-          d.headToHead && typeof d.headToHead === "object"
-            ? (d.headToHead as DuelState["headToHead"])
-            : undefined,
-      };
-    }
-
-    const histQ = query(
-      collection(db, "players", playerId, "history"),
-      where("playerId", "==", playerId),
-      limit(25)
-    );
-    const histSnap = await getDocs(histQ);
-    const items: MatchHistoryItem[] = [];
-    histSnap.forEach((docSnap) => {
-      const h = docSnap.data();
-      items.push({
-        id: String(h.matchId ?? docSnap.id),
-        timestamp: Number(h.timestamp ?? 0),
-        difficulty: sanitizeDifficulty(String(h.difficulty)),
-        topic: sanitizeTopic(String(h.topic)),
-        isRanked: Boolean(h.isRanked),
-        forfeited: Boolean(h.forfeited),
-        matchMode:
-          h.matchMode === "online" || h.matchMode === "bot" || h.matchMode === "friend"
-            ? h.matchMode
-            : undefined,
-        playerInstansi: sanitizeInstansiCode(String(h.playerInstansi)),
-        opponentName: sanitizeNickname(String(h.opponentName)),
-        opponentInstansi: sanitizeInstansiCode(String(h.opponentInstansi)),
-        opponentElo: Number(h.opponentElo ?? 1200),
-        playerScore: Number(h.playerScore ?? 0),
-        opponentScore: Number(h.opponentScore ?? 0),
-        playerPoints: Number(h.playerPoints ?? 0),
-        opponentPoints: Number(h.opponentPoints ?? 0),
-        playerTimeMs: Number(h.playerTimeMs ?? 0),
-        opponentTimeMs: Number(h.opponentTimeMs ?? 0),
-        outcome: h.outcome === "win" || h.outcome === "loss" ? h.outcome : "draw",
-        eloDelta: Number(h.eloDelta ?? 0),
-        instansiDelta: Number(h.instansiDelta ?? 0),
-      });
-    });
-    history = items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 25);
-  } catch {
-    // Offline fallback — local cache remains intact
-  }
-
-  return { profile, history };
 }

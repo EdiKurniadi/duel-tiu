@@ -278,6 +278,9 @@ interface LiveFriendModalProps {
   onCodeInputChange: (val: string) => void;
   error: string | null;
   busy: boolean;
+  isSignedIn: boolean;
+  authBusy: boolean;
+  onSignInGoogle: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (codeOrUrl: string) => void;
   onClose: () => void;
@@ -291,6 +294,9 @@ export function LiveFriendModal({
   onCodeInputChange,
   error,
   busy,
+  isSignedIn,
+  authBusy,
+  onSignInGoogle,
   onCreateRoom,
   onJoinRoom,
   onClose,
@@ -313,6 +319,26 @@ export function LiveFriendModal({
           </button>
         </div>
 
+        {!isSignedIn && (
+          <div className="rounded-2xl border border-[#d6ff43]/50 bg-[#162456] p-4 space-y-3">
+            <div>
+              <p className="text-sm font-bold text-[#fffdf8]">Masuk Google untuk Duel Live</p>
+              <p className="mt-1 text-xs text-[#dce5ff]/75">
+                Demi keamanan ruang duel dan sinkronisasi data akunmu, masuk dengan Google terlebih dahulu sebelum membuat atau bergabung ke ruang teman.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onSignInGoogle}
+              className="btn-3d-lime flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#d6ff43] px-4 text-sm font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer disabled:opacity-60"
+            >
+              {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Users className="h-4 w-4" />}
+              Masuk dengan Google
+            </button>
+          </div>
+        )}
+
         {pendingRoomCode && (
           <div className="rounded-2xl border border-[#d6ff43]/60 bg-[#162456] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -326,7 +352,7 @@ export function LiveFriendModal({
             </div>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !isSignedIn}
               onClick={() => onJoinRoom(pendingRoomCode)}
               className="btn-3d-lime flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#d6ff43] px-4 text-sm font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
@@ -350,7 +376,7 @@ export function LiveFriendModal({
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !isSignedIn}
             onClick={onCreateRoom}
             className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#2143d8] px-4 text-sm font-bold text-[#fffdf8] transition-colors hover:bg-[#1731ac] whitespace-nowrap cursor-pointer disabled:opacity-60"
           >
@@ -369,17 +395,18 @@ export function LiveFriendModal({
             value={codeInput}
             onChange={(e) => onCodeInputChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && codeInput.trim() && !busy) {
+              if (e.key === "Enter" && codeInput.trim() && !busy && isSignedIn) {
                 onJoinRoom(codeInput);
               }
             }}
+            disabled={!isSignedIn}
             placeholder="TIU-7K4M atau tempel link undangan..."
-            className="w-full rounded-xl border border-[#243980] bg-[#101b42] px-3.5 py-2.5 text-xs font-semibold text-[#fffdf8] placeholder:text-[#dce5ff]/40 focus:border-[#d6ff43] focus:outline-none"
+            className="w-full rounded-xl border border-[#243980] bg-[#101b42] px-3.5 py-2.5 text-xs font-semibold text-[#fffdf8] placeholder:text-[#dce5ff]/40 focus:border-[#d6ff43] focus:outline-none disabled:opacity-60"
           />
           {error && <p className="text-xs font-medium text-[#ff8b80]">{error}</p>}
           <button
             type="button"
-            disabled={busy || !codeInput.trim()}
+            disabled={busy || !isSignedIn || !codeInput.trim()}
             onClick={() => onJoinRoom(codeInput)}
             className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#243980] bg-[#162456] px-4 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
