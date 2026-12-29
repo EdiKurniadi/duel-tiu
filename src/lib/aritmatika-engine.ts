@@ -138,10 +138,10 @@ const SUBJECTS = [
 // LEVEL 1: FONDASI KONSEPTUAL (LOGIKA 100% TANPA HITUNG NOMINAL)
 // =========================================================================
 
-export function generateLevel1ConceptQuestion(): GameQuestion {
+export function generateLevel1ConceptQuestion(forcedType?: number): GameQuestion {
   const sub = sample(SUBJECTS);
   const prod = sample(PRODUCTS);
-  const type = randInt(1, 6);
+  const type = forcedType ?? randInt(1, 6);
 
   // Variasi persentase acak: 5% s.d. 45% (termasuk koma 0.5)
   const percentChoices = [8, 12, 14, 15, 16, 17.5, 20, 22, 25, 30, 35, 40];
@@ -276,10 +276,10 @@ export function generateLevel1ConceptQuestion(): GameQuestion {
 // atau "initial" (kondisi mula-mula / nilai awal 100%).
 // =========================================================================
 
-export function generateLevel2NominalQuestion(): GameQuestion {
+export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion {
   const sub = sample(SUBJECTS);
   const prod = sample(PRODUCTS);
-  const type = randInt(1, 6);
+  const type = forcedType ?? randInt(1, 6);
   // Target yang ditanyakan: "final" = kondisi akhir, "delta" = nilai naik/turun, "initial" = nilai awal 100%
   const target = sample(["final", "delta", "initial"] as const);
 
@@ -585,8 +585,8 @@ export function generateLevel2NominalQuestion(): GameQuestion {
 // Tanpa P vs Q dan tanpa Kecukupan Data; selalu pertanyaan terukur konkret.
 // =========================================================================
 
-export function generateLevel3ComplexQuestion(): GameQuestion {
-  const pattern = randInt(1, 14);
+export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuestion {
+  const pattern = forcedPattern ?? randInt(1, 14);
   const sub = sample(SUBJECTS);
 
   let prompt = "";
@@ -972,6 +972,54 @@ export function generateAritmatikaSet(level: AritmatikaLevel, count: number): Ga
     questions.push(generateAritmatikaQuestion(level));
   }
   return questions;
+}
+
+export interface AritmatikaTemplateMeta {
+  id: string;
+  level: 1 | 2 | 3;
+  pattern: number;
+  difficulty: "standard" | "hots";
+  label: string;
+}
+
+export const ARITMATIKA_TEMPLATE_META: AritmatikaTemplateMeta[] = [
+  // Level 1: Refleks Konseptual 100% (Standard)
+  { id: "ar-std-l1-p1", level: 1, pattern: 1, difficulty: "standard", label: "Konsep: Diskon → Sisa Bayar" },
+  { id: "ar-std-l1-p2", level: 1, pattern: 2, difficulty: "standard", label: "Konsep: Laba → Harga Jual" },
+  { id: "ar-std-l1-p3", level: 1, pattern: 3, difficulty: "standard", label: "Konsep: Rugi → Harga Jual" },
+  { id: "ar-std-l1-p4", level: 1, pattern: 4, difficulty: "standard", label: "Konsep: Bruto, Tara & Neto" },
+  { id: "ar-std-l1-p5", level: 1, pattern: 5, difficulty: "standard", label: "Konsep: Pajak / Biaya Layanan" },
+  { id: "ar-std-l1-p6", level: 1, pattern: 6, difficulty: "standard", label: "Konsep: Bunga Total Pinjaman/Tabungan" },
+  // Level 2: Aplikasi Hitung Nominal (Standard)
+  { id: "ar-std-l2-p1", level: 2, pattern: 1, difficulty: "standard", label: "Nominal: Diskon" },
+  { id: "ar-std-l2-p2", level: 2, pattern: 2, difficulty: "standard", label: "Nominal: Laba / Untung" },
+  { id: "ar-std-l2-p3", level: 2, pattern: 3, difficulty: "standard", label: "Nominal: Rugi" },
+  { id: "ar-std-l2-p4", level: 2, pattern: 4, difficulty: "standard", label: "Nominal: Bruto, Tara & Neto" },
+  { id: "ar-std-l2-p5", level: 2, pattern: 5, difficulty: "standard", label: "Nominal: Pajak (PPN / Restoran)" },
+  { id: "ar-std-l2-p6", level: 2, pattern: 6, difficulty: "standard", label: "Nominal: Bunga Bank Tunggal" },
+  // Level 3: Kasus Kompleks TIU SKD (HOTS)
+  { id: "ar-hots-l3-p1", level: 3, pattern: 1, difficulty: "hots", label: "Multi-karung Bruto-Tara → Untung Bersih" },
+  { id: "ar-hots-l3-p2", level: 3, pattern: 2, difficulty: "hots", label: "Selisih Bunga Dua Rekening" },
+  { id: "ar-hots-l3-p3", level: 3, pattern: 3, difficulty: "hots", label: "Pinjaman & Angsuran Bulanan" },
+  { id: "ar-hots-l3-p4", level: 3, pattern: 4, difficulty: "hots", label: "Diskon Tunggal vs Bertingkat" },
+  { id: "ar-hots-l3-p5", level: 3, pattern: 5, difficulty: "hots", label: "Bruto-Tara + Susut Barang Busuk" },
+  { id: "ar-hots-l3-p6", level: 3, pattern: 6, difficulty: "hots", label: "Service Charge + PPN Berantai" },
+  { id: "ar-hots-l3-p7", level: 3, pattern: 7, difficulty: "hots", label: "Balik Modal dari Rugi ke Target Untung" },
+  { id: "ar-hots-l3-p8", level: 3, pattern: 8, difficulty: "hots", label: "Campuran Dua Kualitas Beras" },
+  { id: "ar-hots-l3-p9", level: 3, pattern: 9, difficulty: "hots", label: "Bruto Drum & Penjualan Bersih" },
+  { id: "ar-hots-l3-p10", level: 3, pattern: 10, difficulty: "hots", label: "Gaji Kotor, PTKP & PPh 5%" },
+  { id: "ar-hots-l3-p11", level: 3, pattern: 11, difficulty: "hots", label: "Lama Menabung dari Bunga Tunggal" },
+  { id: "ar-hots-l3-p12", level: 3, pattern: 12, difficulty: "hots", label: "Rantai Distribusi Berjenjang" },
+  { id: "ar-hots-l3-p13", level: 3, pattern: 13, difficulty: "hots", label: "Promo Beli 4 Bayar 3 + Diskon Member" },
+  { id: "ar-hots-l3-p14", level: 3, pattern: 14, difficulty: "hots", label: "Margin Laba terhadap Harga Jual" },
+];
+
+export function generateAritmatikaByTemplateId(templateId: string): GameQuestion | null {
+  const meta = ARITMATIKA_TEMPLATE_META.find((m) => m.id === templateId);
+  if (!meta) return null;
+  if (meta.level === 1) return generateLevel1ConceptQuestion(meta.pattern);
+  if (meta.level === 2) return generateLevel2NominalQuestion(meta.pattern);
+  return generateLevel3ComplexQuestion(meta.pattern);
 }
 
 /**

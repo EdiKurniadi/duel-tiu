@@ -1,18 +1,49 @@
 import type { PolaAngkaTableData } from "./pola-angka-engine";
-import { generatePolaAngkaByTier } from "./pola-angka-engine";
+import {
+  generatePolaAngkaByTemplateId,
+  POLA_ANGKA_TEMPLATE_META,
+} from "./pola-angka-engine";
 import { generateQuestion as generateHitungQuestion } from "./game-engine";
-import { generateAritmatikaQuestion } from "./aritmatika-engine";
-import { generatePerbandinganQuestion } from "./perbandingan-engine";
+import {
+  ARITMATIKA_TEMPLATE_META,
+  generateAritmatikaByTemplateId,
+} from "./aritmatika-engine";
+import {
+  generatePerbandinganByTemplateId,
+  PERBANDINGAN_TEMPLATE_META,
+} from "./perbandingan-engine";
 import { generateSisaBagiQuestion } from "./sisa-bagi-engine";
-import { generateFiguralQuestion } from "./figural-engine";
+import { FIGURAL_TEMPLATES } from "./figural-engine";
 import type { FiguralOptionItem, FiguralOptionKey, FiguralStimulusSpec } from "./figural-types";
-import { generateKecepatanQuestion } from "./kecepatan-engine";
-import { generateUmurQuestion } from "./umur-engine";
-import { generateCeritaExtraQuestion } from "./cerita-engine";
-import { generateSilogismeQuestion } from "./silogisme-engine";
-import { generatePecahanDesimalQuestion } from "./pecahan-desimal-engine";
-import { generatePerbandinganKuantitatifQuestion } from "./perbandingan-kuantitatif-engine";
-import { generateKecukupanDataQuestion } from "./kecukupan-data-engine";
+import {
+  generateKecepatanByTemplateId,
+  KECEPATAN_TEMPLATE_META,
+} from "./kecepatan-engine";
+import {
+  generateUmurByTemplateId,
+  UMUR_TEMPLATE_META,
+} from "./umur-engine";
+import {
+  CERITA_TEMPLATE_META,
+  generateCeritaByTemplateId,
+} from "./cerita-engine";
+import {
+  generateSilogismeByTemplateId,
+  SILOGISME_TEMPLATE_META,
+} from "./silogisme-engine";
+import {
+  generatePecahanDesimalByTemplateId,
+  PECAHAN_DESIMAL_TEMPLATE_META,
+} from "./pecahan-desimal-engine";
+import {
+  generatePerbandinganKuantitatifByTemplateId,
+  PK_TEMPLATE_META,
+} from "./perbandingan-kuantitatif-engine";
+import {
+  generateKecukupanDataByTemplateId,
+  KD_TEMPLATE_META,
+} from "./kecukupan-data-engine";
+import { drawFromShuffleBag } from "./shuffle-bag";
 import {
   buildCleanNumericOptions,
   buildFourOptions,
@@ -178,298 +209,18 @@ export function buildLinearEquationByVariant(
   };
 }
 
-function buildLinearEquationQuestion(difficulty: DuelDifficulty): DuelQuestion {
-  if (difficulty === "hots") {
-    return buildLinearEquationByVariant(Math.random() < 0.5 ? "hots-2side" : "hots-frac");
-  }
-  return buildLinearEquationByVariant("std");
-}
-
-function buildOneQuestion(
-  topic: Exclude<DuelTopicFilter, "campuran">,
-  difficulty: DuelDifficulty,
-  recentTemplates: string[]
-): DuelQuestion {
-  const uid = Math.floor(Math.random() * 1e9).toString(36);
-
-  if (topic === "kecepatan") {
-    const q = generateKecepatanQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `kjw-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  if (topic === "umur") {
-    const q = generateUmurQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `umr-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  if (topic === "silogisme") {
-    const q = generateSilogismeQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `sil-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  if (topic === "perbandingan-kuantitatif") {
-    const q = generatePerbandinganKuantitatifQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `pk-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      table: q.table,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  if (topic === "kecukupan-data") {
-    const q = generateKecukupanDataQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `kd-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  if (topic === "aritmatika-sosial") {
-    const level = difficulty === "hots" ? 3 : pick([1, 2] as const);
-    const q = generateAritmatikaQuestion(level);
-    const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-    return {
-      id: `ar-${q.id}-${uid}`,
-      templateId: `ar-${difficulty === "hots" ? "hots" : "std"}-lvl${level}-${q.kind}`,
-      topic,
-      topicLabel: "Aritmatika Sosial",
-      difficulty,
-      prompt: q.prompt,
-      options,
-      correctKey,
-      explanation: q.tip,
-    };
-  }
-
-  if (topic === "hitung-cepat") {
-    const roll = Math.random();
-    if (difficulty === "standard") {
-      // Standard: 40% pecahan-desimal PDF, 20% konversi, 22% operasi, 18% linear 1 sisi
-      if (roll < 0.4) {
-        const q = generatePecahanDesimalQuestion("standard", recentTemplates);
-        recentTemplates.push(q.templateId);
-        return {
-          id: `pdp-${uid}`,
-          templateId: q.templateId,
-          topic,
-          topicLabel: q.topicLabel,
-          difficulty,
-          prompt: q.prompt,
-          options: q.options,
-          correctKey: q.correctKey,
-          explanation: q.explanation,
-        };
-      }
-      if (roll < 0.58) {
-        return buildLinearEquationQuestion("standard");
-      }
-      const cat = roll < 0.78 ? "conversion" : "operation";
-      const q = generateHitungQuestion(cat, 1);
-      const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-      return {
-        id: `hc-std-${cat}-${uid}`,
-        templateId: `hc-std-${cat}`,
-        topic,
-        topicLabel: "Hitung Cepat",
-        difficulty,
-        prompt: q.prompt,
-        options,
-        correctKey,
-        explanation: q.tip,
-      };
-    }
-
-    // HOTS: 38% pecahan-desimal HOTS PDF, 0% konversi/operasi dasar!
-    if (roll < 0.38) {
-      const q = generatePecahanDesimalQuestion("hots", recentTemplates);
-      recentTemplates.push(q.templateId);
-      return {
-        id: `pdp-${uid}`,
-        templateId: q.templateId,
-        topic,
-        topicLabel: q.topicLabel,
-        difficulty,
-        prompt: q.prompt,
-        options: q.options,
-        correctKey: q.correctKey,
-        explanation: q.explanation,
-      };
-    }
-    if (roll < 0.5) {
-      return buildLinearEquationQuestion("hots");
-    }
-    if (roll < 0.62) {
-      const q = generateSisaBagiQuestion("pasangan-setara", "mixed", "ratusan", 6);
-      const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-      return {
-        id: `sb-${q.id}-${uid}`,
-        templateId: "hc-hots-sisabagi",
-        topic,
-        topicLabel: "Hitung Cepat · Mod",
-        difficulty,
-        prompt: q.prompt,
-        subPrompt: q.subPrompt,
-        options,
-        correctKey,
-        explanation: `${q.steps.join(" ")} — ${q.tip}`,
-      };
-    }
-    const hotsCat = roll < 0.75 ? "algebra" : roll < 0.88 ? "power" : "comparison";
-    const q = generateHitungQuestion(hotsCat, 10);
-    const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-    return {
-      id: `hc-hots-${hotsCat}-${uid}`,
-      templateId: `hc-hots-${hotsCat}`,
-      topic,
-      topicLabel: "Hitung Cepat · HOTS",
-      difficulty,
-      prompt: q.prompt,
-      options,
-      correctKey,
-      explanation: q.tip,
-    };
-  }
-
-  if (topic === "deret") {
-    const q = generatePolaAngkaByTier(difficulty, "mixed");
-    const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-    return {
-      id: `dr-${q.id}-${uid}`,
-      templateId: `dr-${difficulty === "hots" ? "hots" : "std"}-${q.kind}-${q.patternName}`,
-      rawDifficulty: q.difficulty,
-      topic,
-      topicLabel: `Deret · ${q.patternName}`,
-      difficulty,
-      prompt: q.prompt,
-      table: q.table,
-      sequence: q.sequence,
-      options,
-      correctKey,
-      explanation: `${q.formulaHint}. ${q.steps.join(" ")} ${q.tip}`,
-    };
-  }
-
-  if (topic === "perbandingan") {
-    const q = generatePerbandinganQuestion("all", difficulty === "hots" ? "lanjutan" : "dasar");
-    const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-    // Extract stable template key from q.id prefix (pb-std-<kind> / pb-hots-<kind>)
-    const idParts = q.id.split("-");
-    const tplKey =
-      difficulty === "hots" ? idParts.slice(0, 3).join("-") : `pb-std-${q.kind}`;
-    return {
-      id: `pb-${q.id}-${uid}`,
-      templateId: tplKey,
-      topic,
-      topicLabel: "Perbandingan",
-      difficulty,
-      prompt: q.prompt,
-      options,
-      correctKey,
-      explanation: q.tip,
-    };
-  }
-
-  if (topic === "cerita") {
-    // Murni Statistika, Geometri, Kombinatorika & Peluang (Aritmatika Sosial kini topik sendiri!)
-    const q = generateCeritaExtraQuestion(difficulty, recentTemplates);
-    recentTemplates.push(q.templateId);
-    return {
-      id: `crt-${uid}`,
-      templateId: q.templateId,
-      topic,
-      topicLabel: q.topicLabel,
-      difficulty,
-      prompt: q.prompt,
-      options: q.options,
-      correctKey: q.correctKey,
-      explanation: q.explanation,
-    };
-  }
-
-  // topic === "figural"
-  const level = difficulty === "hots" ? "hots" : Math.random() < 0.65 ? "mudah" : "sedang";
-  const q = generateFiguralQuestion("mixed", level, 1, recentTemplates);
-  recentTemplates.push(q.templateId);
-
-  const correctItem = q.options.find((o) => o.key === q.answer) ?? q.options[0];
-  const distractors = shuffle(q.options.filter((o) => o.key !== correctItem.key)).slice(0, 3);
-  const combined = shuffle([correctItem, ...distractors]);
-  const figuralOptions: FiguralOptionItem[] = combined.map((item, idx) => ({
-    key: FOUR_OPTION_KEYS[idx],
-    spec: item.spec,
-  }));
-  const newCorrectIdx = combined.indexOf(correctItem);
-  const correctKey = FOUR_OPTION_KEYS[Math.max(0, newCorrectIdx)];
-
-  return {
-    id: `fg-${q.id}-${uid}`,
-    templateId: `fg-${level}-${q.templateId}`,
-    topic: "figural",
-    topicLabel: `Figural · ${q.category}`,
-    difficulty,
-    prompt: q.prompt,
-    figuralStimulus: q.stimulus,
-    figuralOptions,
-    options: figuralOptions.map((o) => ({ key: o.key, label: `Gambar ${o.key}` })),
-    correctKey,
-    explanation: q.explanation,
-  };
-}
-
 // =========================================================================
-// GENERATOR UTAMA DUEL (100% PROSEDURAL, TAK TERHINGGA, SEEDABLE)
+// KATALOG TEMPLATE TERSTRUKTUR & SHUFFLE BAG (100% PROSEDURAL, MERATA)
 // =========================================================================
 
-const ALL_SPECIFIC_TOPICS: Exclude<DuelTopicFilter, "campuran">[] = [
+type SpecificDuelTopic = Exclude<DuelTopicFilter, "campuran">;
+
+interface PoolTemplateEntry {
+  id: string;
+  generate: (uid: string) => DuelQuestion;
+}
+
+const ALL_SPECIFIC_TOPICS: SpecificDuelTopic[] = [
   "hitung-cepat",
   "deret",
   "perbandingan",
@@ -483,6 +234,411 @@ const ALL_SPECIFIC_TOPICS: Exclude<DuelTopicFilter, "campuran">[] = [
   "kecukupan-data",
 ];
 
+function buildTopicCatalog(
+  topic: SpecificDuelTopic,
+  difficulty: DuelDifficulty
+): PoolTemplateEntry[] {
+  if (topic === "kecepatan") {
+    return KECEPATAN_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateKecepatanByTemplateId(m.id)!;
+        return {
+          id: `kjw-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  if (topic === "umur") {
+    return UMUR_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateUmurByTemplateId(m.id)!;
+        return {
+          id: `umr-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  if (topic === "silogisme") {
+    return SILOGISME_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateSilogismeByTemplateId(m.id)!;
+        return {
+          id: `sil-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  if (topic === "perbandingan-kuantitatif") {
+    return PK_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generatePerbandinganKuantitatifByTemplateId(m.id)!;
+        return {
+          id: `pk-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          table: q.table,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  if (topic === "kecukupan-data") {
+    return KD_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateKecukupanDataByTemplateId(m.id)!;
+        return {
+          id: `kd-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  if (topic === "aritmatika-sosial") {
+    return ARITMATIKA_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateAritmatikaByTemplateId(m.id)!;
+        const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+        return {
+          id: `ar-${q.id}-${uid}`,
+          templateId: m.id,
+          topic,
+          topicLabel: "Aritmatika Sosial",
+          difficulty,
+          prompt: q.prompt,
+          options,
+          correctKey,
+          explanation: q.tip,
+        };
+      },
+    }));
+  }
+
+  if (topic === "hitung-cepat") {
+    const pdEntries: PoolTemplateEntry[] = PECAHAN_DESIMAL_TEMPLATE_META.filter(
+      (m) => m.difficulty === difficulty
+    ).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generatePecahanDesimalByTemplateId(m.id)!;
+        return {
+          id: `pdp-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+
+    if (difficulty === "standard") {
+      return [
+        {
+          id: "hc-std-conversion",
+          generate: (uid) => {
+            const q = generateHitungQuestion("conversion", 1);
+            const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+            return {
+              id: `hc-std-conversion-${uid}`,
+              templateId: "hc-std-conversion",
+              topic,
+              topicLabel: "Hitung Cepat",
+              difficulty,
+              prompt: q.prompt,
+              options,
+              correctKey,
+              explanation: q.tip,
+            };
+          },
+        },
+        {
+          id: "hc-std-operation",
+          generate: (uid) => {
+            const q = generateHitungQuestion("operation", 1);
+            const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+            return {
+              id: `hc-std-operation-${uid}`,
+              templateId: "hc-std-operation",
+              topic,
+              topicLabel: "Hitung Cepat",
+              difficulty,
+              prompt: q.prompt,
+              options,
+              correctKey,
+              explanation: q.tip,
+            };
+          },
+        },
+        {
+          id: "hc-std-linear",
+          generate: (uid) => {
+            const q = buildLinearEquationByVariant("std");
+            return { ...q, id: `lin-s-${uid}` };
+          },
+        },
+        ...pdEntries,
+      ];
+    }
+
+    return [
+      {
+        id: "hc-hots-algebra",
+        generate: (uid) => {
+          const q = generateHitungQuestion("algebra", 10);
+          const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+          return {
+            id: `hc-hots-algebra-${uid}`,
+            templateId: "hc-hots-algebra",
+            topic,
+            topicLabel: "Hitung Cepat · HOTS",
+            difficulty,
+            prompt: q.prompt,
+            options,
+            correctKey,
+            explanation: q.tip,
+          };
+        },
+      },
+      {
+        id: "hc-hots-power",
+        generate: (uid) => {
+          const q = generateHitungQuestion("power", 10);
+          const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+          return {
+            id: `hc-hots-power-${uid}`,
+            templateId: "hc-hots-power",
+            topic,
+            topicLabel: "Hitung Cepat · HOTS",
+            difficulty,
+            prompt: q.prompt,
+            options,
+            correctKey,
+            explanation: q.tip,
+          };
+        },
+      },
+      {
+        id: "hc-hots-comparison",
+        generate: (uid) => {
+          const q = generateHitungQuestion("comparison", 10);
+          const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+          return {
+            id: `hc-hots-comparison-${uid}`,
+            templateId: "hc-hots-comparison",
+            topic,
+            topicLabel: "Hitung Cepat · HOTS",
+            difficulty,
+            prompt: q.prompt,
+            options,
+            correctKey,
+            explanation: q.tip,
+          };
+        },
+      },
+      {
+        id: "hc-hots-sisabagi",
+        generate: (uid) => {
+          const q = generateSisaBagiQuestion("pasangan-setara", "mixed", "ratusan", 6);
+          const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+          return {
+            id: `sb-${q.id}-${uid}`,
+            templateId: "hc-hots-sisabagi",
+            topic,
+            topicLabel: "Hitung Cepat · Mod",
+            difficulty,
+            prompt: q.prompt,
+            subPrompt: q.subPrompt,
+            options,
+            correctKey,
+            explanation: `${q.steps.join(" ")} — ${q.tip}`,
+          };
+        },
+      },
+      {
+        id: "hc-hots-linear2",
+        generate: (uid) => {
+          const q = buildLinearEquationByVariant("hots-2side");
+          return { ...q, id: `lin-h2-${uid}` };
+        },
+      },
+      {
+        id: "hc-hots-linear-frac",
+        generate: (uid) => {
+          const q = buildLinearEquationByVariant("hots-frac");
+          return { ...q, id: `lin-hf-${uid}` };
+        },
+      },
+      ...pdEntries,
+    ];
+  }
+
+  if (topic === "deret") {
+    return POLA_ANGKA_TEMPLATE_META.filter((m) => m.tier === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generatePolaAngkaByTemplateId(m.kind, m.tplNum, m.tier);
+        const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+        return {
+          id: `dr-${q.id}-${uid}`,
+          templateId: m.id,
+          rawDifficulty: q.difficulty,
+          topic,
+          topicLabel: `Deret · ${q.patternName}`,
+          difficulty,
+          prompt: q.prompt,
+          table: q.table,
+          sequence: q.sequence,
+          options,
+          correctKey,
+          explanation: `${q.formulaHint}. ${q.steps.join(" ")} ${q.tip}`,
+        };
+      },
+    }));
+  }
+
+  if (topic === "perbandingan") {
+    return PERBANDINGAN_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generatePerbandinganByTemplateId(m.id)!;
+        const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+        return {
+          id: `pb-${q.id}-${uid}`,
+          templateId: m.id,
+          topic,
+          topicLabel: "Perbandingan",
+          difficulty,
+          prompt: q.prompt,
+          options,
+          correctKey,
+          explanation: q.tip,
+        };
+      },
+    }));
+  }
+
+  if (topic === "cerita") {
+    // Murni Statistika, Geometri, Kombinatorika & Peluang (Aritmatika Sosial kini topik sendiri!)
+    return CERITA_TEMPLATE_META.filter((m) => m.difficulty === difficulty).map((m) => ({
+      id: m.id,
+      generate: (uid) => {
+        const q = generateCeritaByTemplateId(m.id)!;
+        return {
+          id: `crt-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      },
+    }));
+  }
+
+  // topic === "figural"
+  return FIGURAL_TEMPLATES.filter(
+    (tpl) => (tpl.level === "hots" ? "hots" : "standard") === difficulty
+  ).map((tpl) => {
+    const id = `fg-${tpl.level}-${tpl.id}`;
+    return {
+      id,
+      generate: (uid) => {
+        const q = tpl.generate();
+        const correctItem = q.options.find((o) => o.key === q.answer) ?? q.options[0];
+        const distractors = shuffle(q.options.filter((o) => o.key !== correctItem.key)).slice(0, 3);
+        const combined = shuffle([correctItem, ...distractors]);
+        const figuralOptions: FiguralOptionItem[] = combined.map((item, idx) => ({
+          key: FOUR_OPTION_KEYS[idx],
+          spec: item.spec,
+        }));
+        const newCorrectIdx = combined.indexOf(correctItem);
+        const correctKey = FOUR_OPTION_KEYS[Math.max(0, newCorrectIdx)];
+
+        return {
+          id: `fg-${tpl.id}-${uid}`,
+          templateId: id,
+          topic: "figural",
+          topicLabel: `Figural · ${q.category}`,
+          difficulty,
+          prompt: q.prompt,
+          figuralStimulus: q.stimulus,
+          figuralOptions,
+          options: figuralOptions.map((o) => ({ key: o.key, label: `Gambar ${o.key}` })),
+          correctKey,
+          explanation: q.explanation,
+        };
+      },
+    };
+  });
+}
+
+const catalogCache = new Map<string, PoolTemplateEntry[]>();
+
+function getTopicTemplates(
+  topic: SpecificDuelTopic,
+  difficulty: DuelDifficulty
+): PoolTemplateEntry[] {
+  const key = `${topic}:${difficulty}`;
+  const cached = catalogCache.get(key);
+  if (cached) return cached;
+  const built = buildTopicCatalog(topic, difficulty);
+  catalogCache.set(key, built);
+  return built;
+}
+
 export function generateDuelQuestions(
   topic: DuelTopicFilter,
   difficulty: DuelDifficulty,
@@ -490,26 +646,62 @@ export function generateDuelQuestions(
   seed?: number
 ): DuelQuestion[] {
   return runWithSeededRandom(seed, () => {
+    const usePersistentBag = typeof seed !== "number" || !Number.isFinite(seed);
     const results: DuelQuestion[] = [];
-    const recentTemplates: string[] = [];
     const seenPrompts = new Set<string>();
 
-    const topicOrder =
+    const topicOrder: SpecificDuelTopic[] =
       topic === "campuran"
-        ? shuffle(ALL_SPECIFIC_TOPICS)
+        ? (drawFromShuffleBag(
+            `topic:campuran:${difficulty}`,
+            ALL_SPECIFIC_TOPICS,
+            count,
+            { persist: usePersistentBag }
+          ) as SpecificDuelTopic[])
         : Array.from({ length: count }, () => topic);
+
+    // Hitung kebutuhan jumlah soal per topik dalam batch ini,
+    // lalu ambil daftar templateId dari Shuffle Bag masing-masing topik.
+    const neededByTopic = new Map<SpecificDuelTopic, number>();
+    for (const t of topicOrder) {
+      neededByTopic.set(t, (neededByTopic.get(t) ?? 0) + 1);
+    }
+
+    const assignedTemplates = new Map<SpecificDuelTopic, PoolTemplateEntry[]>();
+    for (const [t, needed] of neededByTopic.entries()) {
+      const entries = getTopicTemplates(t, difficulty);
+      const entryMap = new Map(entries.map((e) => [e.id, e]));
+      const drawnIds = drawFromShuffleBag(
+        `tpl:${t}:${difficulty}`,
+        entries.map((e) => e.id),
+        needed,
+        { persist: usePersistentBag }
+      );
+      assignedTemplates.set(
+        t,
+        drawnIds
+          .map((id) => entryMap.get(id))
+          .filter((e): e is PoolTemplateEntry => Boolean(e))
+      );
+    }
+
+    const topicCursor = new Map<SpecificDuelTopic, number>();
 
     for (let i = 0; i < count; i++) {
       const targetTopic = topicOrder[i % topicOrder.length];
-      let chosen: DuelQuestion | null = null;
+      const cursor = topicCursor.get(targetTopic) ?? 0;
+      topicCursor.set(targetTopic, cursor + 1);
+      const entry = assignedTemplates.get(targetTopic)?.[cursor];
+      if (!entry) continue;
 
+      let chosen: DuelQuestion | null = null;
       for (let attempt = 0; attempt < 6; attempt++) {
-        const candidate = buildOneQuestion(targetTopic, difficulty, recentTemplates);
+        const uid = Math.floor(Math.random() * 1e9).toString(36);
+        const candidate = entry.generate(uid);
+        chosen = candidate;
         if (!seenPrompts.has(candidate.prompt)) {
-          chosen = candidate;
           break;
         }
-        chosen = candidate;
       }
 
       if (chosen) {

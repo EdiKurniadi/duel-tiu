@@ -30,7 +30,10 @@ import {
   CERITA_TEMPLATE_META,
   generateCeritaByTemplateId,
 } from "@/lib/cerita-engine";
-import { generateAritmatikaQuestion } from "@/lib/aritmatika-engine";
+import {
+  ARITMATIKA_TEMPLATE_META,
+  generateAritmatikaByTemplateId,
+} from "@/lib/aritmatika-engine";
 import {
   generatePecahanDesimalByTemplateId,
   PECAHAN_DESIMAL_TEMPLATE_META,
@@ -392,28 +395,22 @@ function buildUmurEntries(): AuditTemplateEntry[] {
 }
 
 function buildAritmatikaEntries(): AuditTemplateEntry[] {
-  return (
-    [
-      { id: "ar-std-lvl1", level: 1 as const, diff: "standard" as const, label: "Aritmatika Sosial Level 1 (Konsep)" },
-      { id: "ar-std-lvl2", level: 2 as const, diff: "standard" as const, label: "Aritmatika Sosial Level 2 (Nominal)" },
-      { id: "ar-hots-lvl3", level: 3 as const, diff: "hots" as const, label: "Aritmatika Sosial Level 3 (Kompleks)" },
-    ]
-  ).map((item) => ({
-    id: item.id,
+  return ARITMATIKA_TEMPLATE_META.map((m) => ({
+    id: m.id,
     topic: "aritmatika-sosial",
     topicLabel: "Aritmatika Sosial",
-    difficulty: item.diff,
-    label: item.label,
+    difficulty: m.difficulty,
+    label: m.label,
     generate: (seed) =>
       runWithSeededRandom(seed, () => {
-        const q = generateAritmatikaQuestion(item.level);
+        const q = generateAritmatikaByTemplateId(m.id)!;
         const { options, correctKey } = norm4(q.options, q.correctAnswer);
         return {
-          id: `${item.id}-${seed}`,
-          templateId: item.id,
+          id: `${m.id}-${seed}`,
+          templateId: m.id,
           topic: "aritmatika-sosial",
           topicLabel: "Aritmatika Sosial",
-          difficulty: item.diff,
+          difficulty: m.difficulty,
           prompt: q.prompt,
           options,
           correctKey,
