@@ -623,10 +623,16 @@ export interface PlannedOpponentAnswer {
 
 export function createSimulatedOpponent(
   playerInstansiCode: string,
-  playerElo: number
+  playerElo: number,
+  targetInstansiCode?: string | null
 ): SimulatedOpponent {
-  const candidates = INSTANSI_LIST.filter((i) => i.code !== playerInstansiCode);
-  const instansi = candidates[Math.floor(Math.random() * candidates.length)] ?? INSTANSI_LIST[0];
+  const instansi =
+    targetInstansiCode && INSTANSI_MAP[targetInstansiCode]
+      ? INSTANSI_MAP[targetInstansiCode]
+      : (() => {
+          const candidates = INSTANSI_LIST.filter((i) => i.code !== playerInstansiCode);
+          return candidates[Math.floor(Math.random() * candidates.length)] ?? INSTANSI_LIST[0];
+        })();
   const nickname = RIVAL_NAMES[Math.floor(Math.random() * RIVAL_NAMES.length)];
   const offset = Math.round((Math.random() - 0.48) * 240);
   const elo = Math.max(900, Math.round(playerElo + offset));

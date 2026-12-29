@@ -245,6 +245,7 @@ async function tryClaimWaitingOpponent(params: {
   topic: DuelTopicFilter;
   maxEloDiff: number;
   preferDifferentInstansi: boolean;
+  targetInstansiCode?: string | null;
   myTicketId?: string;
 }): Promise<{ roomId: string; role: RoomRole } | null> {
   const playerId = resolveArenaPlayerId(params.player.playerId);
@@ -254,6 +255,10 @@ async function tryClaimWaitingOpponent(params: {
   const now = Date.now();
   const cleanDiff = sanitizeDifficulty(params.difficulty);
   const cleanTopic = sanitizeTopic(params.topic);
+  const targetCode =
+    params.targetInstansiCode && INSTANSI_MAP[params.targetInstansiCode]
+      ? params.targetInstansiCode
+      : null;
 
   const collectCandidates = (docs: QueryDocumentSnapshot<DocumentData>[]) => {
     for (const d of docs) {
@@ -263,6 +268,7 @@ async function tryClaimWaitingOpponent(params: {
         data.playerId !== playerId &&
         data.difficulty === cleanDiff &&
         data.topic === cleanTopic &&
+        (!targetCode || String(data.instansiCode) === targetCode) &&
         typeof data.expiresAtMs === "number" &&
         data.expiresAtMs > now
       ) {
@@ -425,6 +431,7 @@ export async function startRankedQueueSearch(params: {
   player: PlayerSnapshot;
   difficulty: DuelDifficulty;
   topic: DuelTopicFilter;
+  targetInstansiCode?: string | null;
 }): Promise<
   | { matched: true; roomId: string; role: RoomRole }
   | { matched: false; ticketId: string }
@@ -438,15 +445,27 @@ export async function startRankedQueueSearch(params: {
     elo: clampInt(params.player.elo, 100, 4000),
   };
 
+  const targetCode =
+    params.targetInstansiCode && INSTANSI_MAP[params.targetInstansiCode]
+      ? params.targetInstansiCode
+      : null;
+
   const instant = await tryClaimWaitingOpponent({
     player: cleanPlayer,
     difficulty: params.difficulty,
     topic: params.topic,
-    maxEloDiff: 150,
-    preferDifferentInstansi: true,
+    maxEloDiff: targetCode ? 350 : 150,
+    preferDifferentInstansi: !targetCode,
+    targetInstansiCode: targetCode,
   });
   if (instant) {
     return { matched: true, roomId: instant.roomId, role: instant.role };
+  }
+
+  // Jika memilih instansi lawan spesifik, jangan buka tiket publik agar tidak
+  // ter-claim oleh pemain dari instansi berbeda.
+  if (targetCode) {
+    return { matched: false, ticketId: "" };
   }
 
   const ticketId = sanitizeId(
@@ -480,7 +499,8 @@ export async function rescanRankedQueueWide(params: {
   player: PlayerSnapshot;
   difficulty: DuelDifficulty;
   topic: DuelTopicFilter;
-  myTicketId: string;
+  myTicketId?: string;
+  targetInstansiCode?: string | null;
 }): Promise<{ roomId: string; role: RoomRole } | null> {
   const playerId = resolveArenaPlayerId(params.player.playerId);
 
@@ -497,6 +517,7 @@ export async function rescanRankedQueueWide(params: {
     topic: params.topic,
     maxEloDiff: 350,
     preferDifferentInstansi: false,
+    targetInstansiCode: params.targetInstansiCode,
     myTicketId: params.myTicketId,
   });
 }
