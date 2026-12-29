@@ -1,15 +1,22 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Award,
+  BadgePercent,
   BarChart3,
+  BookOpen,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Flame,
-  Globe2,
+  Gauge,
+  GitBranch,
   Grid3X3,
+  Hourglass,
+  ListChecks,
   Loader2,
   LogOut,
   Music,
@@ -17,7 +24,9 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
+  Shapes,
   Share2,
   Shield,
   Shuffle,
@@ -25,6 +34,7 @@ import {
   Swords,
   Target,
   Timer,
+  TrendingUp,
   Trophy,
   Users,
   Volume2,
@@ -176,6 +186,21 @@ const LOBBY_MAIN_TOPICS: DuelTopicFilter[] = [
   "deret",
   "figural",
 ];
+
+const TOPIC_ICON_MAP: Record<DuelTopicFilter, typeof Shuffle> = {
+  campuran: Shuffle,
+  "hitung-cepat": Calculator,
+  deret: TrendingUp,
+  perbandingan: Scale,
+  silogisme: GitBranch,
+  figural: Shapes,
+  kecepatan: Gauge,
+  umur: Hourglass,
+  "aritmatika-sosial": BadgePercent,
+  cerita: BookOpen,
+  "perbandingan-kuantitatif": ArrowLeftRight,
+  "kecukupan-data": ListChecks,
+};
 
 function formatSigned(val: number): string {
   return val > 0 ? `+${val}` : String(val);
@@ -380,6 +405,22 @@ export function DuelTiuApp() {
   const [state, setState] = useState<DuelState>(createDefaultDuelState);
   const [hydrated, setHydrated] = useState(false);
   const [globalSynced, setGlobalSynced] = useState(false);
+  const [isNetworkOnline, setIsNetworkOnline] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsNetworkOnline(navigator.onLine);
+    const onOnline = () => setIsNetworkOnline(true);
+    const onOffline = () => setIsNetworkOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const isOnline = isNetworkOnline && globalSynced;
 
   // On-demand pagination state for Peringkat Instansi
   const [leaderboardHasMore, setLeaderboardHasMore] = useState(false);
@@ -2563,18 +2604,20 @@ export function DuelTiuApp() {
               <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
                 {lobbyTopicPills.map((tId) => {
                   const info = DUEL_TOPICS.find((t) => t.id === tId)!;
+                  const TopicIcon = TOPIC_ICON_MAP[tId];
                   const active = topic === tId;
                   return (
                     <button
                       key={tId}
                       type="button"
                       onClick={() => setTopic(tId)}
-                      className={`min-h-[40px] rounded-full px-4 text-xs font-bold transition-all cursor-pointer ${
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-bold transition-all cursor-pointer ${
                         active
                           ? "bg-[#fffdf8] text-[#09112b] shadow-sm"
                           : "border border-[#dce5ff]/28 bg-[#0a1438]/40 text-[#dce5ff]/90 hover:border-[#d6ff43]/60 hover:text-[#fffdf8]"
                       }`}
                     >
+                      <TopicIcon className="h-3.5 w-3.5 shrink-0" />
                       {info.label}
                     </button>
                   );
@@ -2641,16 +2684,16 @@ export function DuelTiuApp() {
                 </button>
               </div>
 
-              {/* Compact meta line */}
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-xs text-[#dce5ff]/75">
-                <Globe2 className="h-3.5 w-3.5 text-[#5fd38a]" />
-                <span>
-                  {globalSynced
-                    ? "Peringkat global tersinkron · Matchmaking online aktif"
-                    : "Mode Guest otomatis · Siap matchmaking online"}
+              {/* Compact status indicator */}
+              <div className="mt-4 flex items-center justify-center gap-1.5 text-xs font-bold">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isOnline ? "bg-[#5fd38a]" : "bg-[#ff7a6e]"
+                  }`}
+                />
+                <span className={isOnline ? "text-[#5fd38a]" : "text-[#ff7a6e]"}>
+                  {isOnline ? "Online" : "Offline"}
                 </span>
-                <span className="text-[#dce5ff]/40">·</span>
-                <span>{INSTANSI_LIST.length} instansi SSCASN</span>
               </div>
             </section>
 
@@ -4113,7 +4156,7 @@ export function DuelTiuApp() {
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {DUEL_TOPICS.map((item) => {
                 const active = topic === item.id;
-                const tElo = state.topicElos[item.id] ?? 1200;
+                const TopicIcon = TOPIC_ICON_MAP[item.id];
                 return (
                   <button
                     key={item.id}
@@ -4128,9 +4171,17 @@ export function DuelTiuApp() {
                         : "border-[#243980] bg-[#0b1536] hover:border-[#2143d8]"
                     }`}
                   >
-                    <span className="text-sm font-bold text-[#fffdf8]">{item.label}</span>
-                    <span className="mt-1 text-xs font-bold text-[#d6ff43] tabular-nums">
-                      {tElo} Elo
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+                        active
+                          ? "bg-[#d6ff43] text-[#09112b]"
+                          : "bg-[#162456] text-[#dce5ff]/85"
+                      }`}
+                    >
+                      <TopicIcon className="h-[18px] w-[18px]" />
+                    </span>
+                    <span className="mt-2.5 text-sm font-bold leading-snug text-[#fffdf8]">
+                      {item.label}
                     </span>
                   </button>
                 );
