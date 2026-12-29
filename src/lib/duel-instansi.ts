@@ -142,6 +142,8 @@ export interface DisplayPrefs {
   darkQuestionCards: boolean;
   soundEnabled: boolean;
   soundVolume: number; // 0..100
+  countdownTickEnabled: boolean;
+  bgmEnabled: boolean;
   muteReactions: boolean;
 }
 
@@ -356,6 +358,8 @@ export function createDefaultDuelState(): DuelState {
       darkQuestionCards: true,
       soundEnabled: true,
       soundVolume: 80,
+      countdownTickEnabled: true,
+      bgmEnabled: false,
       muteReactions: false,
     },
   };
@@ -461,6 +465,8 @@ export function readDuelState(): DuelState {
           typeof parsed.prefs?.soundVolume === "number"
             ? Math.max(0, Math.min(100, Math.round(parsed.prefs.soundVolume)))
             : 80,
+        countdownTickEnabled: parsed.prefs?.countdownTickEnabled ?? true,
+        bgmEnabled: Boolean(parsed.prefs?.bgmEnabled),
         muteReactions: Boolean(parsed.prefs?.muteReactions),
       },
     };

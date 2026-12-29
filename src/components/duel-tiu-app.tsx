@@ -14,6 +14,7 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  Music,
   Pencil,
   Play,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
   SlidersHorizontal,
   Swords,
   Target,
+  Timer,
   Trophy,
   Users,
   Volume2,
@@ -82,14 +84,18 @@ import {
   subscribeAuthState,
 } from "@/lib/firebase";
 import {
-  playCorrectSound,
-  playGameOverSound,
+  playCountdownTickSound,
+  playLockAnswerSound,
+  playMatchFoundSound,
+  playMatchOutcomeSound,
   playOpponentDoneSound,
   playReactionSound,
-  playStreakSound,
-  playWrongSound,
+  playRevealSound,
+  playRoundStartSound,
   setSoundEnabled,
   setSoundVolume,
+  startBackgroundMusic,
+  stopBackgroundMusic,
   warmUpAudio,
 } from "@/lib/game-sound";
 import {
@@ -191,14 +197,22 @@ const DuelTimerBar = memo(function DuelTimerBar({
   startedAtMs,
   limitMs,
   isActive,
+  playerLocked,
+  countdownTickEnabled,
 }: {
   roundKey: string;
   startedAtMs: number;
   limitMs: number;
   isActive: boolean;
+  playerLocked: boolean;
+  countdownTickEnabled: boolean;
 }) {
   const barRef = useRef<HTMLDivElement | null>(null);
   const secRef = useRef<HTMLSpanElement | null>(null);
+  const playerLockedRef = useRef(playerLocked);
+  const tickEnabledRef = useRef(countdownTickEnabled);
+  playerLockedRef.current = playerLocked;
+  tickEnabledRef.current = countdownTickEnabled;
 
   useEffect(() => {
     let rafId = 0;
@@ -221,6 +235,16 @@ const DuelTimerBar = memo(function DuelTimerBar({
       }
       if (secRef.current) {
         if (sec !== lastSec) {
+          if (
+            lastSec !== -1 &&
+            isActive &&
+            !playerLockedRef.current &&
+            tickEnabledRef.current &&
+            sec >= 1 &&
+            sec <= 5
+          ) {
+            playCountdownTickSound(sec);
+          }
           secRef.current.textContent = String(sec);
           lastSec = sec;
         }
@@ -474,6 +498,7 @@ export function DuelTiuApp() {
   const activeRoomRoleRef = useRef<RoomRole | null>(null);
   const roomBootstrappedRef = useRef<string | null>(null);
   const finalizedMatchRef = useRef<boolean>(false);
+  const matchStreakRef = useRef<number>(0);
   const myReactionSeqRef = useRef<number>(0);
   const lastOppReactionSeqRef = useRef<number>(0);
   const liveOppAnswersRef = useRef<Record<string, RoomAnswerRecord>>({});
@@ -763,6 +788,23 @@ export function DuelTiuApp() {
     setSoundEnabled(state.prefs.soundEnabled);
     setSoundVolume(state.prefs.soundVolume / 100);
   }, [state, hydrated]);
+
+  // Optional ambient focus BGM lifecycle (default OFF, active only during gameplay)
+  useEffect(() => {
+    if (
+      hydrated &&
+      phase === "playing" &&
+      state.prefs.soundEnabled &&
+      state.prefs.bgmEnabled
+    ) {
+      startBackgroundMusic("fokus");
+    } else {
+      stopBackgroundMusic();
+    }
+    return () => {
+      stopBackgroundMusic();
+    };
+  }, [phase, state.prefs.soundEnabled, state.prefs.bgmEnabled, hydrated]);
 
   // Cycle opponent preview shield in lobby & searching
   useEffect(() => {
@@ -1095,11 +1137,6 @@ export function DuelTiuApp() {
       setShowReview(true);
       setExpandedReviewIdx(null);
 
-      if (prefsRef.current.soundEnabled) {
-        if (outcome === "win") playStreakSound();
-        else playGameOverSound();
-      }
-
       // Compute next state once so local + cloud stay 100% consistent
       const today = getTodayKey();
       const week = getWeekKey();
@@ -1135,6 +1172,18 @@ export function DuelTiuApp() {
           ? 0
           : curState.currentStreak;
       const nextElo = ranked ? Math.max(100, curState.elo + eloDelta) : curState.elo;
+      const tierUp =
+        ranked &&
+        eloDelta > 0 &&
+        getRatingTier(curState.elo).name !== getRatingTier(nextElo).name;
+
+      if (prefsRef.current.soundEnabled) {
+        playMatchOutcomeSound({
+          outcome,
+          isPerfect: playerScore === MATCH_LENGTH && !forfeited,
+          tierUp,
+        });
+      }
       const nextTopicElos = { ...curState.topicElos };
       if (ranked) {
         nextTopicElos[top] = Math.max(100, (nextTopicElos[top] ?? 1200) + eloDelta);
@@ -1336,9 +1385,17 @@ export function DuelTiuApp() {
       setRoundStage("revealing");
       roundStageRef.current = "revealing";
 
+      matchStreakRef.current = isCorrect ? matchStreakRef.current + 1 : 0;
+
       if (prefsRef.current.soundEnabled) {
-        if (isCorrect) playCorrectSound();
-        else playWrongSound();
+        playRevealSound({
+          isCorrect,
+          timedOut: Boolean(finalPlayer.timedOut),
+          isFast: pPts.isFast,
+          beatOpponent: isCorrect && pPts.total > oPts.total,
+          streakCount: matchStreakRef.current,
+          pointsEarned: pPts.total,
+        });
       }
 
       // Organic bot reaction on reveal (bot mode only; live humans send real reactions)
@@ -1375,6 +1432,10 @@ export function DuelTiuApp() {
       const nowMs = Date.now();
       setRoundStartedAtMs(nowMs);
       qStartRef.current = nowMs;
+
+      if (prefsRef.current.soundEnabled) {
+        playRoundStartSound(idx);
+      }
 
       const isLiveHuman = Boolean(activeRoomIdRef.current);
 
@@ -1517,6 +1578,8 @@ export function DuelTiuApp() {
 
       if (oppPickRef.current) {
         triggerRevealRound(locked, oppPickRef.current);
+      } else if (prefsRef.current.soundEnabled) {
+        playLockAnswerSound();
       }
     },
     [triggerRevealRound]
@@ -1690,9 +1753,11 @@ export function DuelTiuApp() {
         myReactionSeqRef.current = 0;
         lastOppReactionSeqRef.current = 0;
         liveOppAnswersRef.current = {};
+        matchStreakRef.current = 0;
         setActiveTab("main");
         setPhase("matching");
         phaseRef.current = "matching";
+        if (prefsRef.current.soundEnabled) playMatchFoundSound();
 
         const delay = prefsRef.current.fewerAnimations ? 450 : 1650;
         matchingTimeoutRef.current = window.setTimeout(() => {
@@ -1837,9 +1902,11 @@ export function DuelTiuApp() {
       setRematchState("idle");
       setPlayerBubble(null);
       setOppBubble(null);
+      matchStreakRef.current = 0;
       setActiveTab("main");
       setPhase("matching");
       phaseRef.current = "matching";
+      if (prefsRef.current.soundEnabled) playMatchFoundSound();
 
       const delay = prefsRef.current.fewerAnimations ? 400 : 1450;
       matchingTimeoutRef.current = window.setTimeout(() => {
@@ -2125,8 +2192,10 @@ export function DuelTiuApp() {
     setOpponentForfeited(false);
     setPlayerBubble(null);
     setOppBubble(null);
+    matchStreakRef.current = 0;
     setPhase("matching");
     phaseRef.current = "matching";
+    if (prefsRef.current.soundEnabled) playMatchFoundSound();
 
     const delay = state.prefs.fewerAnimations ? 350 : 950;
     matchingTimeoutRef.current = window.setTimeout(() => {
@@ -3758,6 +3827,10 @@ export function DuelTiuApp() {
                 startedAtMs={roundStartedAtMs}
                 limitMs={maxTimeSec * 1000}
                 isActive={roundStage === "active"}
+                playerLocked={Boolean(playerPick)}
+                countdownTickEnabled={
+                  state.prefs.soundEnabled && state.prefs.countdownTickEnabled
+                }
               />
 
               {/* Options Grid (4 options A-D) */}
@@ -4385,30 +4458,55 @@ export function DuelTiuApp() {
                   title: "Kurangi animasi",
                   desc: "Matikan animasi dekoratif (bar timer tetap mulus)",
                   val: state.prefs.fewerAnimations,
+                  disabled: false,
                 },
                 {
                   key: "darkQuestionCards" as const,
                   title: "Kartu soal gelap",
                   desc: "Matikan untuk tampilan kartu soal putih hangat (#fffdf8)",
                   val: state.prefs.darkQuestionCards,
+                  disabled: false,
                 },
                 {
                   key: "soundEnabled" as const,
                   title: "Efek suara",
-                  desc: "Ping halus saat lawan menjawab, benar/salah, dan selesai",
+                  desc: "Suara klik jawaban, reveal kontekstual, match found, dan hasil duel",
                   val: state.prefs.soundEnabled,
+                  disabled: false,
+                },
+                {
+                  key: "countdownTickEnabled" as const,
+                  title: "Detak 5 detik terakhir",
+                  desc: "Bunyi detak halus di 5 detik akhir sebelum mengunci jawaban",
+                  val: state.prefs.countdownTickEnabled,
+                  disabled: !state.prefs.soundEnabled,
+                },
+                {
+                  key: "bgmEnabled" as const,
+                  title: "Musik latar fokus",
+                  desc: "Alunan ambient pelan saat duel, otomatis meredup saat reveal",
+                  val: state.prefs.bgmEnabled,
+                  disabled: !state.prefs.soundEnabled,
                 },
               ].map((item) => (
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() =>
+                  disabled={item.disabled}
+                  onClick={() => {
+                    const nextVal = !item.val;
+                    if (
+                      nextVal &&
+                      (item.key === "soundEnabled" || item.key === "bgmEnabled")
+                    ) {
+                      warmUpAudio();
+                    }
                     setState((prev) => ({
                       ...prev,
-                      prefs: { ...prev.prefs, [item.key]: !prev.prefs[item.key] },
-                    }))
-                  }
-                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-4 text-left hover:border-[#2143d8] cursor-pointer"
+                      prefs: { ...prev.prefs, [item.key]: nextVal },
+                    }));
+                  }}
+                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-4 text-left hover:border-[#2143d8] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <div>
                     <p className="flex items-center gap-2 text-sm font-bold text-[#fffdf8]">
@@ -4418,6 +4516,20 @@ export function DuelTiuApp() {
                         ) : (
                           <VolumeX className="h-4 w-4 text-[#dce5ff]/50" />
                         ))}
+                      {item.key === "countdownTickEnabled" && (
+                        <Timer
+                          className={`h-4 w-4 ${
+                            item.val && !item.disabled ? "text-[#d6ff43]" : "text-[#dce5ff]/50"
+                          }`}
+                        />
+                      )}
+                      {item.key === "bgmEnabled" && (
+                        <Music
+                          className={`h-4 w-4 ${
+                            item.val && !item.disabled ? "text-[#d6ff43]" : "text-[#dce5ff]/50"
+                          }`}
+                        />
+                      )}
                       {item.title}
                     </p>
                     <p className="mt-0.5 text-xs text-[#dce5ff]/65">{item.desc}</p>
@@ -4440,7 +4552,26 @@ export function DuelTiuApp() {
               <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-[#fffdf8]">Volume suara</span>
-                  <span className="text-[#d6ff43] tabular-nums">{state.prefs.soundVolume}%</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[#d6ff43] tabular-nums">{state.prefs.soundVolume}%</span>
+                    <button
+                      type="button"
+                      disabled={!state.prefs.soundEnabled || state.prefs.soundVolume <= 0}
+                      onClick={() => {
+                        warmUpAudio();
+                        playRevealSound({
+                          isCorrect: true,
+                          isFast: true,
+                          beatOpponent: true,
+                          streakCount: 2,
+                          pointsEarned: 138,
+                        });
+                      }}
+                      className="rounded-full border border-[#243980] bg-[#162456] px-2.5 py-0.5 text-[11px] font-bold text-[#dce5ff] hover:border-[#d6ff43] hover:text-[#d6ff43] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Tes
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
