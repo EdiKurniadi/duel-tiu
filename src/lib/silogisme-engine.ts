@@ -1,0 +1,340 @@
+import {
+  buildFourOptions,
+  pick,
+  pickTemplate,
+  type ProceduralQuestionBase,
+} from "./seeded-rng";
+
+interface EntityScenario {
+  a: string; // sub-kelompok A
+  b: string; // kategori B
+  c: string; // kategori C (turunan B)
+  d: string; // atribut sebagian
+  negB: string;
+  negC: string;
+  negA: string;
+  person: string;
+}
+
+const SCENARIOS: EntityScenario[] = [
+  { a: "peserta yang lulus SKD", b: "memenuhi passing grade", c: "berhak mengikuti SKB", d: "mendapat nilai tinggi", negB: "tidak memenuhi passing grade", negC: "tidak berhak mengikuti SKB", negA: "tidak lulus SKD", person: "Raka" },
+  { a: "pegawai berprestasi", b: "disiplin hadir tepat waktu", c: "mendapat apresiasi pimpinan", d: "bekerja di unit pusat", negB: "tidak disiplin hadir tepat waktu", negC: "tidak mendapat apresiasi pimpinan", negA: "bukan pegawai berprestasi", person: "Dina" },
+  { a: "dokumen tender", b: "telah diverifikasi panitia", c: "diarsipkan secara digital", d: "berasal dari luar daerah", negB: "belum diverifikasi panitia", negC: "belum diarsipkan secara digital", negA: "bukan dokumen tender", person: "Berkas X" },
+  { a: "mahasiswa penerima beasiswa", b: "memiliki IPK di atas 3,5", c: "aktif mengikuti kegiatan riset", d: "berasal dari fakultas teknik", negB: "tidak memiliki IPK di atas 3,5", negC: "tidak aktif mengikuti kegiatan riset", negA: "bukan penerima beasiswa", person: "Sinta" },
+  { a: "pelamar CPNS", b: "mengunggah ijazah asli", c: "lolos seleksi administrasi", d: "memilih formasi analis", negB: "tidak mengunggah ijazah asli", negC: "tidak lolos seleksi administrasi", negA: "bukan pelamar CPNS", person: "Budi" },
+  { a: "anggota tim audit", b: "menguasai akuntansi publik", c: "menandatangani pakta integritas", d: "bertugas di luar kota", negB: "tidak menguasai akuntansi publik", negC: "tidak menandatangani pakta integritas", negA: "bukan anggota tim audit", person: "Indra" },
+  { a: "atlet nasional", b: "menjalani latihan rutin", c: "terdaftar di pelatnas", d: "berasal dari cabang renang", negB: "tidak menjalani latihan rutin", negC: "tidak terdaftar di pelatnas", negA: "bukan atlet nasional", person: "Gilang" },
+  { a: "buku referensi", b: "memiliki nomor ISBN", c: "tercatat di katalog perpustakaan", d: "diterbitkan tahun ini", negB: "tidak memiliki nomor ISBN", negC: "tidak tercatat di katalog perpustakaan", negA: "bukan buku referensi", person: "Buku Y" },
+  { a: "kendaraan dinas", b: "lulus uji emisi", c: "diizinkan beroperasi di kawasan kota", d: "berwarna hitam", negB: "tidak lulus uji emisi", negC: "tidak diizinkan beroperasi di kawasan kota", negA: "bukan kendaraan dinas", person: "Mobil Z" },
+  { a: "karyawan baru", b: "mengikuti orientasi kerja", c: "memahami kode etik instansi", d: "ditempatkan di bidang data", negB: "tidak mengikuti orientasi kerja", negC: "tidak memahami kode etik instansi", negA: "bukan karyawan baru", person: "Laras" },
+  { a: "peneliti senior", b: "mempublikasikan jurnal ilmiah", c: "mendapat tunjangan riset", d: "menekuni bidang energi", negB: "tidak mempublikasikan jurnal ilmiah", negC: "tidak mendapat tunjangan riset", negA: "bukan peneliti senior", person: "Taufik" },
+  { a: "laporan keuangan", b: "disusun sesuai standar akuntansi", c: "siap diaudit BPK", d: "memuat lampiran pajak", negB: "tidak disusun sesuai standar akuntansi", negC: "belum siap diaudit BPK", negA: "bukan laporan keuangan", person: "Laporan M" },
+];
+
+interface ImplicationScenario {
+  p: string;
+  q: string;
+  r: string;
+  s: string;
+  negP: string;
+  negQ: string;
+  negR: string;
+  negS: string;
+  ctx: string;
+}
+
+const IMPL_SCENARIOS: ImplicationScenario[] = [
+  { p: "hujan turun deras", q: "jalan menjadi licin", r: "kendaraan melaju pelan", s: "waktu tempuh bertambah lama", negP: "hujan tidak turun deras", negQ: "jalan tidak licin", negR: "kendaraan tidak melaju pelan", negS: "waktu tempuh tidak bertambah lama", ctx: "Hari ini" },
+  { p: "server mengalami gangguan", q: "portal pendaftaran tidak bisa diakses", r: "jadwal diperpanjang panitia", s: "pengumuman revisi diterbitkan", negP: "server tidak mengalami gangguan", negQ: "portal pendaftaran dapat diakses", negR: "jadwal tidak diperpanjang panitia", negS: "pengumuman revisi tidak diterbitkan", ctx: "Pagi ini" },
+  { p: "peserta terlambat hadir", q: "peserta tidak boleh masuk ruang ujian", r: "peserta dinyatakan gugur", s: "nama peserta dicoret dari daftar hadir", negP: "peserta tidak terlambat hadir", negQ: "peserta boleh masuk ruang ujian", negR: "peserta tidak dinyatakan gugur", negS: "nama peserta tidak dicoret dari daftar hadir", ctx: "Saat ujian" },
+  { p: "inflasi meningkat tajam", q: "daya beli masyarakat menurun", r: "bank sentral menyesuaikan suku bunga", s: "biaya cicilan kredit berubah", negP: "inflasi tidak meningkat tajam", negQ: "daya beli masyarakat tidak menurun", negR: "bank sentral tidak menyesuaikan suku bunga", negS: "biaya cicilan kredit tidak berubah", ctx: "Tahun ini" },
+  { p: "rapat dimulai tepat waktu", q: "seluruh agenda selesai lebih awal", r: "tim dapat pulang sebelum sore", s: "ruang rapat ditutup lebih cepat", negP: "rapat tidak dimulai tepat waktu", negQ: "tidak seluruh agenda selesai lebih awal", negR: "tim tidak dapat pulang sebelum sore", negS: "ruang rapat tidak ditutup lebih cepat", ctx: "Pada sesi ini" },
+  { p: "nilai TIU mencapai ambang batas", q: "peluang lulus SKD terbuka", r: "peserta mulai menyiapkan materi SKB", s: "jadwal latihan wawancara dibuat", negP: "nilai TIU belum mencapai ambang batas", negQ: "peluang lulus SKD belum terbuka", negR: "peserta belum menyiapkan materi SKB", negS: "jadwal latihan wawancara belum dibuat", ctx: "Pada simulasi" },
+  { p: "listrik di gedung padam", q: "pendingin ruangan mati", r: "suhu ruang rapat meningkat", s: "diskusi dipindahkan ke aula terbuka", negP: "listrik di gedung tidak padam", negQ: "pendingin ruangan tidak mati", negR: "suhu ruang rapat tidak meningkat", negS: "diskusi tidak dipindahkan ke aula terbuka", ctx: "Siang ini" },
+  { p: "dokumen persyaratan lengkap", q: "berkas diteruskan ke verifikator", r: "kartu ujian segera diterbitkan", s: "peserta mendapat jadwal sesi", negP: "dokumen persyaratan tidak lengkap", negQ: "berkas tidak diteruskan ke verifikator", negR: "kartu ujian tidak diterbitkan", negS: "peserta belum mendapat jadwal sesi", ctx: "Dalam seleksi" },
+];
+
+interface DeMorganScenario {
+  subject: string;
+  x: string;
+  y: string;
+  negX: string;
+  negY: string;
+}
+
+const DEMORGAN_SCENARIOS: DeMorganScenario[] = [
+  { subject: "peserta ujian", x: "membawa kartu peserta", y: "membawa KTP asli", negX: "tidak membawa kartu peserta", negY: "tidak membawa KTP asli" },
+  { subject: "pegawai dinas", x: "mengenakan seragam lengkap", y: "hadir sebelum pukul 08.00", negX: "tidak mengenakan seragam lengkap", negY: "datang setelah pukul 08.00" },
+  { subject: "anggota rapat", x: "membaca notula", y: "menandatangani daftar hadir", negX: "tidak membaca notula", negY: "tidak menandatangani daftar hadir" },
+  { subject: "dokumen proyek", x: "memiliki tanda tangan manajer", y: "dilampiri rincian biaya", negX: "tidak memiliki tanda tangan manajer", negY: "tidak dilampiri rincian biaya" },
+  { subject: "pelamar formasi", x: "berpendidikan S1", y: "menguasai analisis data", negX: "tidak berpendidikan S1", negY: "tidak menguasai analisis data" },
+];
+
+interface SilogismeTemplate {
+  id: string;
+  generate: () => ProceduralQuestionBase;
+}
+
+const STANDARD_TEMPLATES: SilogismeTemplate[] = [
+  {
+    id: "sil-std-ponens",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `${s.person} ${s.b}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `${s.person} ${s.negB}.`,
+        `Sebagian ${s.a} ${s.negB}.`,
+        "Tidak dapat ditarik kesimpulan.",
+      ]);
+      return {
+        templateId: "sil-std-ponens",
+        topicLabel: "Silogisme · Modus Ponens",
+        prompt: `Semua ${s.a} pasti ${s.b}. ${s.person} adalah ${s.a}. Kesimpulan yang paling tepat adalah ...`,
+        options,
+        correctKey,
+        explanation: `Kaidah Modus Ponens: Semua A adalah B, dan X termasuk A, maka X pasti B (${correct}).`,
+      };
+    },
+  },
+  {
+    id: "sil-std-tollens",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `${s.person} ${s.negA}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `${s.person} adalah ${s.a}.`,
+        `Sebagian ${s.a} ${s.negB}.`,
+        "Tidak dapat ditarik kesimpulan.",
+      ]);
+      return {
+        templateId: "sil-std-tollens",
+        topicLabel: "Silogisme · Modus Tollens",
+        prompt: `Semua ${s.a} pasti ${s.b}. Ternyata ${s.person} ${s.negB}. Kesimpulan yang sah adalah ...`,
+        options,
+        correctKey,
+        explanation: `Kaidah Modus Tollens: Semua A adalah B, dan X bukan B, maka X bukan A (${correct}).`,
+      };
+    },
+  },
+  {
+    id: "sil-std-hipotetis",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `Semua ${s.a} pasti ${s.c}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Semua yang ${s.c} adalah ${s.a}.`,
+        `Sebagian ${s.a} ${s.negC}.`,
+        `Semua yang ${s.b} adalah ${s.a}.`,
+      ]);
+      return {
+        templateId: "sil-std-hipotetis",
+        topicLabel: "Silogisme · Hipotetis",
+        prompt: `Semua ${s.a} pasti ${s.b}. Semua yang ${s.b} pasti ${s.c}. Kesimpulan yang valid adalah ...`,
+        options,
+        correctKey,
+        explanation: `Silogisme Hipotetis (rantai): A → B dan B → C menghasilkan A → C (${correct}). Arah sebaliknya belum tentu berlaku.`,
+      };
+    },
+  },
+  {
+    id: "sil-std-sebagian",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `Sebagian yang ${s.b} juga ${s.d}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Semua yang ${s.b} pasti ${s.d}.`,
+        `Semua yang ${s.d} adalah ${s.a}.`,
+        `Tidak ada yang ${s.b} yang ${s.d}.`,
+      ]);
+      return {
+        templateId: "sil-std-sebagian",
+        topicLabel: "Silogisme · Kuantor Sebagian",
+        prompt: `Semua ${s.a} pasti ${s.b}. Sebagian ${s.a} ${s.d}. Kesimpulan yang benar adalah ...`,
+        options,
+        correctKey,
+        explanation: `Jika ada premis "sebagian", kesimpulan juga bersifat "sebagian": bagian A yang memiliki sifat D otomatis juga bersifat B.`,
+      };
+    },
+  },
+  {
+    id: "sil-std-rantai-2",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const correct = `Jika ${s.p}, maka ${s.r}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Jika ${s.r}, maka ${s.p}.`,
+        `Jika ${s.negP}, maka ${s.negR}.`,
+        `Jika ${s.q}, maka ${s.p}.`,
+      ]);
+      return {
+        templateId: "sil-std-rantai-2",
+        topicLabel: "Silogisme · Rantai 2 Premis",
+        prompt: `Jika ${s.p}, maka ${s.q}. Jika ${s.q}, maka ${s.r}. Pernyataan yang secara logis pasti benar adalah ...`,
+        options,
+        correctKey,
+        explanation: `Transitivitas implikasi: (P → Q) dan (Q → R) menghasilkan P → R. Invers (~P → ~R) dan konvers (R → P) tidak otomatis valid.`,
+      };
+    },
+  },
+  {
+    id: "sil-std-kontraposisi",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const correct = `Jika ${s.negQ}, maka ${s.negP}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Jika ${s.q}, maka ${s.p}.`,
+        `Jika ${s.negP}, maka ${s.negQ}.`,
+        `Jika ${s.p}, maka ${s.negQ}.`,
+      ]);
+      return {
+        templateId: "sil-std-kontraposisi",
+        topicLabel: "Silogisme · Kontraposisi",
+        prompt: `Pernyataan yang ekuivalen (setara secara logika) dengan kalimat "Jika ${s.p}, maka ${s.q}" adalah ...`,
+        options,
+        correctKey,
+        explanation: `Ekuivalensi implikasi (P → Q) adalah kontraposisinya (~Q → ~P): "${correct}".`,
+      };
+    },
+  },
+];
+
+const HOTS_TEMPLATES: SilogismeTemplate[] = [
+  {
+    id: "sil-hots-rantai-4-tollens",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const correct = `${s.ctx}, ${s.negP}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `${s.ctx}, ${s.p}.`,
+        `${s.ctx}, ${s.q}.`,
+        `${s.ctx}, ${s.r}.`,
+        "Tidak dapat ditarik kesimpulan yang pasti.",
+      ]);
+      return {
+        templateId: "sil-hots-rantai-4-tollens",
+        topicLabel: "Silogisme · Rantai 4 Premis",
+        prompt: `Jika ${s.p}, maka ${s.q}. Jika ${s.q}, maka ${s.r}. Jika ${s.r}, maka ${s.s}. ${s.ctx}, ${s.negS}. Kesimpulan yang paling tepat adalah ...`,
+        options,
+        correctKey,
+        explanation: `Rantai P → Q → R → S menghasilkan P → S. Karena ~S terjadi, menurut Modus Tollens berlaku ~P ("${correct}").`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-demorgan-implikasi",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const d = pick(DEMORGAN_SCENARIOS);
+      const correct = `${s.p[0].toUpperCase()}${s.p.slice(1)}, namun ada ${d.subject} yang ${d.negX} atau ${d.negY}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Jika ${s.negP}, maka tidak ada ${d.subject} yang ${d.x} dan ${d.y}.`,
+        `${s.p[0].toUpperCase()}${s.p.slice(1)}, namun semua ${d.subject} ${d.negX} dan ${d.negY}.`,
+        `Jika ${s.p}, maka ada ${d.subject} yang ${d.negX} dan ${d.negY}.`,
+      ]);
+      return {
+        templateId: "sil-hots-demorgan-implikasi",
+        topicLabel: "Silogisme · Negasi Majemuk",
+        prompt: `Negasi yang sah dari pernyataan "Jika ${s.p}, maka semua ${d.subject} ${d.x} dan ${d.y}" adalah ...`,
+        options,
+        correctKey,
+        explanation: `Gunakan hukum ~(P → Q) ≡ P ∧ ~Q, lalu terapkan De Morgan pada ~[Semua (X ∧ Y)] ≡ Ada (~X ∨ ~Y): "${correct}".`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-kuantor-3premis",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `Sebagian yang ${s.d} ${s.negC}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Semua yang ${s.d} ${s.negC}.`,
+        `Sebagian yang ${s.c} adalah ${s.a}.`,
+        `Semua yang ${s.b} juga ${s.d}.`,
+      ]);
+      return {
+        templateId: "sil-hots-kuantor-3premis",
+        topicLabel: "Silogisme · Kuantor 3 Premis",
+        prompt: `Semua ${s.a} pasti ${s.b}. Tidak ada yang ${s.b} yang ${s.c}. Sebagian yang ${s.d} adalah ${s.a}. Kesimpulan yang valid adalah ...`,
+        options,
+        correctKey,
+        explanation: `Sebagian D termasuk A → termasuk B → karena tidak ada B yang C, maka sebagian D pasti bukan C ("${correct}").`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-disjungsi-implikasi",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const correct = `${s.ctx}, ${s.negP}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `${s.ctx}, ${s.p}.`,
+        `${s.ctx}, ${s.q}.`,
+        "Tidak dapat ditarik kesimpulan yang pasti.",
+      ]);
+      return {
+        templateId: "sil-hots-disjungsi-implikasi",
+        topicLabel: "Silogisme · Disjungsi & Implikasi",
+        prompt: `Jika ${s.p}, maka ${s.q}. ${s.negQ[0].toUpperCase()}${s.negQ.slice(1)} atau ${s.r}. ${s.ctx}, ${s.negR}. Kesimpulan yang sah adalah ...`,
+        options,
+        correctKey,
+        explanation: `Dari (~Q ∨ R) dan ~R (Silogisme Disjungtif) diperoleh ~Q. Digabung dengan P → Q (Modus Tollens) menghasilkan ~P ("${correct}").`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-jebakan-tidak-sah",
+    generate: () => {
+      const s = pick(IMPL_SCENARIOS);
+      const isAffirmConsequent = Math.random() < 0.5;
+      const fact = isAffirmConsequent ? s.r : s.negP;
+      const correct = `Tidak dapat dipastikan apakah ${s.p} atau tidak.`;
+      const altDistractor = isAffirmConsequent
+        ? `${s.ctx}, ${s.p} pasti terjadi.`
+        : `${s.ctx}, ${s.negR} pasti terjadi.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        altDistractor,
+        `${s.ctx}, ${s.q} pasti terjadi.`,
+        `${s.ctx}, ${s.negQ} pasti terjadi.`,
+      ]);
+      return {
+        templateId: "sil-hots-jebakan-tidak-sah",
+        topicLabel: "Silogisme · Analisis Validitas",
+        prompt: `Jika ${s.p}, maka ${s.q}. Jika ${s.q}, maka ${s.r}. ${s.ctx}, ${fact}. Kesimpulan yang paling tepat berdasarkan logika formal adalah ...`,
+        options,
+        correctKey,
+        explanation: isAffirmConsequent
+          ? `Jebakan afirmasi konsekuen: dari P → R dan terjadinya R, kita tidak bisa menyimpulkan P pasti terjadi (mungkin ada sebab lain).`
+          : `Jebakan ingkaran anteseden: dari P → R dan terjadinya ~P, kita tidak bisa menyimpulkan ~R pasti terjadi.`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-kuantor-negasi-kompleks",
+    generate: () => {
+      const s = pick(SCENARIOS);
+      const correct = `Sebagian yang ${s.d} ${s.negA}.`;
+      const { options, correctKey } = buildFourOptions(correct, [
+        `Semua yang ${s.d} ${s.negA}.`,
+        `Semua yang ${s.a} pasti ${s.d}.`,
+        `Sebagian yang ${s.a} ${s.negC}.`,
+      ]);
+      return {
+        templateId: "sil-hots-kuantor-negasi-kompleks",
+        topicLabel: "Silogisme · Rantai Kuantor & Negasi",
+        prompt: `Semua ${s.a} pasti ${s.b}. Semua yang ${s.b} pasti ${s.c}. Sebagian yang ${s.d} ternyata ${s.negC}. Kesimpulan yang sah adalah ...`,
+        options,
+        correctKey,
+        explanation: `Dari A → B → C diperoleh semua A pasti C. Sebagian D bukan C, sehingga bagian D tersebut pasti bukan A ("${correct}").`,
+      };
+    },
+  },
+];
+
+export function generateSilogismeQuestion(
+  difficulty: "standard" | "hots",
+  recentIds: string[] = []
+): ProceduralQuestionBase {
+  const pool = difficulty === "standard" ? STANDARD_TEMPLATES : HOTS_TEMPLATES;
+  const tpl = pickTemplate(pool, recentIds);
+  return tpl.generate();
+}

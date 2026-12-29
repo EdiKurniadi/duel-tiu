@@ -1,0 +1,3516 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  BarChart3,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Flame,
+  Grid3X3,
+  HelpCircle,
+  LogOut,
+  Pencil,
+  Play,
+  RotateCcw,
+  Search,
+  Share2,
+  Shield,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Swords,
+  Target,
+  Trophy,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-react";
+import { MathText } from "@/components/math-text";
+import { FiguralStimulusView, FiguralTileSvg } from "@/components/figural-svg";
+import { InstansiBadge } from "@/components/instansi-badge";
+import {
+  ACHIEVEMENTS,
+  calculateDuelElo,
+  calculateQuestionPoints,
+  createDefaultDaily,
+  createDefaultDuelState,
+  createDefaultWeekly,
+  createSimulatedOpponent,
+  decodeFriendChallenge,
+  encodeFriendChallenge,
+  formatSeconds,
+  formatSecondsShort,
+  generateRandomUsername,
+  getInstansi,
+  getRatingTier,
+  getTimeUntilMidnightText,
+  getTodayKey,
+  getWeekKey,
+  INSTANSI_LIST,
+  planOpponentAnswers,
+  readDuelState,
+  saveDuelState,
+  type DuelState,
+  type FriendChallengePayload,
+  type Instansi,
+  type InstansiGroup,
+  type MatchHistoryItem,
+  type PlannedOpponentAnswer,
+} from "@/lib/duel-instansi";
+import {
+  DUEL_TIME_LIMIT_SEC,
+  DUEL_TOPICS,
+  generateDuelQuestions,
+  type DuelDifficulty,
+  type DuelQuestion,
+  type DuelTopicFilter,
+} from "@/lib/duel-tiu-pool";
+import {
+  playCorrectSound,
+  playGameOverSound,
+  playOpponentDoneSound,
+  playReactionSound,
+  playStreakSound,
+  playWrongSound,
+  setSoundEnabled,
+  setSoundVolume,
+} from "@/lib/game-sound";
+
+type NavTab = "main" | "peringkat" | "tantangan" | "statistik";
+type ScreenPhase = "lobby" | "matching" | "playing" | "summary";
+type RoundStage = "active" | "revealing";
+type RankPeriod = "musim" | "minggu" | "alltime";
+type ChallengeSubTab = "tantangan" | "pencapaian";
+
+interface PlayerPickState {
+  key: string | null;
+  timeMs: number;
+  timedOut?: boolean;
+  tabLeft?: boolean;
+}
+
+interface OppPickState {
+  chosenKey: string;
+  isCorrect: boolean;
+  timeMs: number;
+}
+
+interface ActiveAnswerRecord {
+  question: DuelQuestion;
+  chosenKey: string | null;
+  isCorrect: boolean;
+  timeMs: number;
+  playerPoints: number;
+  playerBase: number;
+  playerSpeedBonus: number;
+  playerFast: boolean;
+  tabLeft?: boolean;
+  timedOut?: boolean;
+  oppChosenKey: string;
+  oppCorrect: boolean;
+  oppTimeMs: number;
+  oppPoints: number;
+}
+
+const MATCH_LENGTH = 5;
+const QUICK_REACTIONS = [
+  "GG",
+  "Mantap!",
+  "Mudah nih",
+  "Hoki!",
+  "Wih!",
+  "Cuma segitu?",
+  "Waduh!",
+];
+const LOBBY_MAIN_TOPICS: DuelTopicFilter[] = [
+  "campuran",
+  "hitung-cepat",
+  "deret",
+  "figural",
+];
+
+function formatSigned(val: number): string {
+  return val > 0 ? `+${val}` : String(val);
+}
+
+export function DuelTiuApp() {
+  const [state, setState] = useState<DuelState>(createDefaultDuelState);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<NavTab>("main");
+  const [phase, setPhase] = useState<ScreenPhase>("lobby");
+  const [rankPeriod, setRankPeriod] = useState<RankPeriod>("musim");
+  const [challengeSubTab, setChallengeSubTab] = useState<ChallengeSubTab>("tantangan");
+
+  // Match setup
+  const [difficulty, setDifficulty] = useState<DuelDifficulty>("standard");
+  const [topic, setTopic] = useState<DuelTopicFilter>("campuran");
+
+  // Modals
+  const [showDisplayModal, setShowDisplayModal] = useState(false);
+  const [showInstansiModal, setShowInstansiModal] = useState(false);
+  const [showFriendModal, setShowFriendModal] = useState(false);
+  const [showAllTopicsModal, setShowAllTopicsModal] = useState(false);
+  const [showHowToModal, setShowHowToModal] = useState(false);
+  const [showQuitModal, setShowQuitModal] = useState(false);
+  const [selectedInstansiDetail, setSelectedInstansiDetail] = useState<string | null>(null);
+
+  const [instansiSearch, setInstansiSearch] = useState("");
+  const [instansiGroupFilter, setInstansiGroupFilter] = useState<"Semua" | InstansiGroup>("Semua");
+  const [rankSearch, setRankSearch] = useState("");
+  const [rankGroupFilter, setRankGroupFilter] = useState<"Semua" | InstansiGroup>("Semua");
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState("Pejuang SKD");
+  const [friendCodeInput, setFriendCodeInput] = useState("");
+  const [friendError, setFriendError] = useState<string | null>(null);
+  const [incomingChallenge, setIncomingChallenge] = useState<FriendChallengePayload | null>(null);
+
+  // Cycling mystery opponent emblem in lobby
+  const [previewIdx, setPreviewIdx] = useState(1);
+
+  // Active match state
+  const [isRankedMatch, setIsRankedMatch] = useState(true);
+  const [matchSeed, setMatchSeed] = useState<number | null>(null);
+  const [matchDifficulty, setMatchDifficulty] = useState<DuelDifficulty>("standard");
+  const [matchTopic, setMatchTopic] = useState<DuelTopicFilter>("campuran");
+  const [opponent, setOpponent] = useState<{
+    nickname: string;
+    instansi: Instansi;
+    elo: number;
+  } | null>(null);
+  const [questions, setQuestions] = useState<DuelQuestion[]>([]);
+  const [oppPlan, setOppPlan] = useState<PlannedOpponentAnswer[]>([]);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [roundStage, setRoundStage] = useState<RoundStage>("active");
+  const [playerPick, setPlayerPick] = useState<PlayerPickState | null>(null);
+  const [oppPick, setOppPick] = useState<OppPickState | null>(null);
+  const [remainingMs, setRemainingMs] = useState(40000);
+  const [records, setRecords] = useState<ActiveAnswerRecord[]>([]);
+  const [lastMatchSummary, setLastMatchSummary] = useState<MatchHistoryItem | null>(null);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const [showReview, setShowReview] = useState(true);
+  const [expandedReviewIdx, setExpandedReviewIdx] = useState<number | null>(null);
+
+  // First-time onboarding draft state
+  const [onboardingName, setOnboardingName] = useState("PejuangSKD");
+  const [onboardingInstansi, setOnboardingInstansi] = useState("kemenkeu");
+  const [onboardingSearch, setOnboardingSearch] = useState("");
+  const [onboardingGroup, setOnboardingGroup] = useState<"Semua" | InstansiGroup>("Semua");
+
+  // Quick reaction bubbles
+  const [playerBubble, setPlayerBubble] = useState<{ id: number; text: string } | null>(null);
+  const [oppBubble, setOppBubble] = useState<{ id: number; text: string } | null>(null);
+
+  // Refs to prevent stale closures inside timers & visibilitychange
+  const qStartRef = useRef<number>(0);
+  const timerRef = useRef<number | null>(null);
+  const oppTimeoutRef = useRef<number | null>(null);
+  const revealTimeoutRef = useRef<number | null>(null);
+  const matchingTimeoutRef = useRef<number | null>(null);
+  const pBubbleTimeoutRef = useRef<number | null>(null);
+  const oBubbleTimeoutRef = useRef<number | null>(null);
+
+  const playerPickRef = useRef<PlayerPickState | null>(null);
+  const oppPickRef = useRef<OppPickState | null>(null);
+  const roundStageRef = useRef<RoundStage>("active");
+  const currentIdxRef = useRef<number>(0);
+  const questionsRef = useRef<DuelQuestion[]>([]);
+  const oppPlanRef = useRef<PlannedOpponentAnswer[]>([]);
+  const recordsRef = useRef<ActiveAnswerRecord[]>([]);
+  const matchDiffRef = useRef<DuelDifficulty>("standard");
+  const opponentRef = useRef<{ nickname: string; instansi: Instansi; elo: number } | null>(null);
+  const isRankedRef = useRef<boolean>(true);
+  const phaseRef = useRef<ScreenPhase>("lobby");
+  const prefsRef = useRef(state.prefs);
+
+  // Sync refs
+  useEffect(() => {
+    playerPickRef.current = playerPick;
+  }, [playerPick]);
+  useEffect(() => {
+    oppPickRef.current = oppPick;
+  }, [oppPick]);
+  useEffect(() => {
+    roundStageRef.current = roundStage;
+  }, [roundStage]);
+  useEffect(() => {
+    currentIdxRef.current = currentIdx;
+  }, [currentIdx]);
+  useEffect(() => {
+    questionsRef.current = questions;
+  }, [questions]);
+  useEffect(() => {
+    oppPlanRef.current = oppPlan;
+  }, [oppPlan]);
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
+  useEffect(() => {
+    matchDiffRef.current = matchDifficulty;
+  }, [matchDifficulty]);
+  useEffect(() => {
+    opponentRef.current = opponent;
+  }, [opponent]);
+  useEffect(() => {
+    isRankedRef.current = isRankedMatch;
+  }, [isRankedMatch]);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+  useEffect(() => {
+    prefsRef.current = state.prefs;
+  }, [state.prefs]);
+
+  // Apply html.calm class for reduced motion
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("calm", state.prefs.fewerAnimations);
+  }, [state.prefs.fewerAnimations]);
+
+  // Hydrate from localStorage + check incoming ?tantangan= URL param
+  useEffect(() => {
+    const loaded = readDuelState();
+    setState(loaded);
+    setNicknameDraft(loaded.nickname);
+    setOnboardingName(loaded.nickname);
+    setOnboardingInstansi(loaded.instansiCode);
+    setSoundEnabled(loaded.prefs.soundEnabled);
+    setSoundVolume(loaded.prefs.soundVolume / 100);
+    setHydrated(true);
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawCode = params.get("tantangan");
+      if (rawCode) {
+        const decoded = decodeFriendChallenge(rawCode);
+        if (decoded) {
+          setIncomingChallenge(decoded);
+          if (loaded.hasOnboarded) {
+            setShowFriendModal(true);
+          }
+        }
+      }
+    } catch {
+      // Ignore URL parse issues
+    }
+  }, []);
+
+  // Persist to localStorage
+  useEffect(() => {
+    if (!hydrated) return;
+    saveDuelState(state);
+    setSoundEnabled(state.prefs.soundEnabled);
+    setSoundVolume(state.prefs.soundVolume / 100);
+  }, [state, hydrated]);
+
+  // Cycle opponent preview shield in lobby
+  useEffect(() => {
+    if (phase !== "lobby" || activeTab !== "main" || state.prefs.fewerAnimations) return;
+    const id = window.setInterval(() => {
+      setPreviewIdx((prev) => (prev + 1) % INSTANSI_LIST.length);
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [phase, activeTab, state.prefs.fewerAnimations]);
+
+  const clearRoundTimers = useCallback(() => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (oppTimeoutRef.current) {
+      window.clearTimeout(oppTimeoutRef.current);
+      oppTimeoutRef.current = null;
+    }
+    if (revealTimeoutRef.current) {
+      window.clearTimeout(revealTimeoutRef.current);
+      revealTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearRoundTimers();
+      if (matchingTimeoutRef.current) window.clearTimeout(matchingTimeoutRef.current);
+      if (pBubbleTimeoutRef.current) window.clearTimeout(pBubbleTimeoutRef.current);
+      if (oBubbleTimeoutRef.current) window.clearTimeout(oBubbleTimeoutRef.current);
+    };
+  }, [clearRoundTimers]);
+
+  const triggerBubble = useCallback((who: "player" | "opp", text: string) => {
+    if (prefsRef.current.muteReactions) return;
+    const id = Date.now();
+    if (who === "player") {
+      if (pBubbleTimeoutRef.current) window.clearTimeout(pBubbleTimeoutRef.current);
+      setPlayerBubble({ id, text });
+      pBubbleTimeoutRef.current = window.setTimeout(() => setPlayerBubble(null), 2400);
+    } else {
+      if (oBubbleTimeoutRef.current) window.clearTimeout(oBubbleTimeoutRef.current);
+      setOppBubble({ id, text });
+      oBubbleTimeoutRef.current = window.setTimeout(() => setOppBubble(null), 2400);
+    }
+  }, []);
+
+  const sendPlayerReaction = (text: string) => {
+    if (state.prefs.muteReactions) return;
+    triggerBubble("player", text);
+    if (state.prefs.soundEnabled) playReactionSound();
+    // Occasional friendly organic opponent reply (when not muted)
+    if (opponent && Math.random() < 0.38) {
+      const replies = ["Mantap!", "Gas!", "Semangat!", "Susah 😅", "Siap!"];
+      const pick = replies[Math.floor(Math.random() * replies.length)];
+      window.setTimeout(() => {
+        if (phaseRef.current === "playing" && !prefsRef.current.muteReactions) {
+          triggerBubble("opp", pick);
+        }
+      }, 900 + Math.random() * 1100);
+    }
+  };
+
+  // Finalize match & update Dual Elo + Topic Elo + H2H + Daily/Weekly + Achievements
+  const finalizeMatch = useCallback(
+    (finalRecords: ActiveAnswerRecord[], forfeited = false) => {
+      clearRoundTimers();
+      const opp = opponentRef.current;
+      if (!opp) return;
+
+      const playerScore = finalRecords.filter((r) => r.isCorrect).length;
+      const oppScore = finalRecords.filter((r) => r.oppCorrect).length;
+      const playerPoints = finalRecords.reduce((sum, r) => sum + r.playerPoints, 0);
+      const oppPoints = finalRecords.reduce((sum, r) => sum + r.oppPoints, 0);
+      const playerTimeMs = finalRecords.reduce((sum, r) => sum + r.timeMs, 0);
+      const oppTimeMs = finalRecords.reduce((sum, r) => sum + r.oppTimeMs, 0);
+
+      let outcome: "win" | "draw" | "loss" = "draw";
+      if (forfeited) {
+        outcome = "loss";
+      } else if (playerScore > oppScore) {
+        outcome = "win";
+      } else if (playerScore < oppScore) {
+        outcome = "loss";
+      } else if (playerTimeMs < oppTimeMs) {
+        outcome = "win";
+      } else if (playerTimeMs > oppTimeMs) {
+        outcome = "loss";
+      }
+
+      const ranked = isRankedRef.current;
+      const diff = matchDiffRef.current;
+      let eloDelta = 0;
+      let instansiDelta = 0;
+
+      if (ranked) {
+        const myInstElo =
+          state.instansiRatings[state.instansiCode]?.elo ?? getInstansi(state.instansiCode).baseElo;
+        const oppInstElo =
+          state.instansiRatings[opp.instansi.code]?.elo ?? opp.instansi.baseElo;
+        const calc = calculateDuelElo({
+          playerElo: state.elo,
+          opponentElo: opp.elo,
+          playerGamesPlayed: state.gamesPlayed,
+          playerInstansiElo: myInstElo,
+          opponentInstansiElo: oppInstElo,
+          outcome,
+          difficulty: diff,
+          earlyLeavePenalty: forfeited,
+        });
+        eloDelta = calc.playerDelta;
+        instansiDelta = calc.instansiDelta;
+      }
+
+      const historyItem: MatchHistoryItem = {
+        id: `m-${Date.now().toString(36)}`,
+        timestamp: Date.now(),
+        difficulty: diff,
+        topic: matchTopic,
+        isRanked: ranked,
+        forfeited,
+        playerInstansi: state.instansiCode,
+        opponentName: opp.nickname,
+        opponentInstansi: opp.instansi.code,
+        opponentElo: opp.elo,
+        playerScore,
+        opponentScore: oppScore,
+        playerPoints,
+        opponentPoints: oppPoints,
+        playerTimeMs,
+        opponentTimeMs: oppTimeMs,
+        outcome,
+        eloDelta,
+        instansiDelta,
+      };
+
+      setLastMatchSummary(historyItem);
+      setPhase("summary");
+      setShowReview(true);
+      setExpandedReviewIdx(null);
+
+      if (prefsRef.current.soundEnabled) {
+        if (outcome === "win") playStreakSound();
+        else playGameOverSound();
+      }
+
+      setState((prev) => {
+        const today = getTodayKey();
+        const week = getWeekKey();
+        const daily = prev.daily.dateKey === today ? { ...prev.daily } : createDefaultDaily(today);
+        const weekly =
+          prev.weekly.weekKey === week ? { ...prev.weekly } : createDefaultWeekly(week);
+
+        if (outcome === "win") {
+          daily.winStreakToday += 1;
+          if (daily.winStreakToday >= 2) daily.winTwoStreakDone = true;
+        } else if (outcome === "loss") {
+          daily.winStreakToday = 0;
+        }
+        if (diff === "hots" && !forfeited) {
+          daily.hotsPlayedToday += 1;
+          daily.hotsDone = true;
+        }
+        if (playerScore >= 4) {
+          daily.fourOfFiveDone = true;
+        }
+        weekly.rightAnswers += playerScore;
+        if (weekly.rightAnswers >= 100) weekly.rightAnswersDone = true;
+
+        const nextStreak =
+          outcome === "win" ? prev.currentStreak + 1 : outcome === "loss" ? 0 : prev.currentStreak;
+        const nextElo = ranked ? Math.max(100, prev.elo + eloDelta) : prev.elo;
+        const nextTopicElos = { ...prev.topicElos };
+        if (ranked) {
+          nextTopicElos[matchTopic] = Math.max(100, (nextTopicElos[matchTopic] ?? 1200) + eloDelta);
+        }
+
+        const nextPlayedTopics = prev.playedTopics.includes(matchTopic)
+          ? prev.playedTopics
+          : [...prev.playedTopics, matchTopic];
+
+        const nextRatings = { ...prev.instansiRatings };
+        if (ranked) {
+          const myBase = getInstansi(prev.instansiCode);
+          const cur = nextRatings[prev.instansiCode] ?? {
+            elo: myBase.baseElo,
+            matches: 0,
+            correctAnswers: 0,
+            totalQuestions: 0,
+          };
+          nextRatings[prev.instansiCode] = {
+            elo: Math.max(1000, cur.elo + instansiDelta),
+            matches: cur.matches + 1,
+            correctAnswers: cur.correctAnswers + playerScore,
+            totalQuestions: cur.totalQuestions + finalRecords.length,
+          };
+
+          const oppBase = opp.instansi;
+          const oppCur = nextRatings[oppBase.code] ?? {
+            elo: oppBase.baseElo,
+            matches: 0,
+            correctAnswers: 0,
+            totalQuestions: 0,
+          };
+          nextRatings[oppBase.code] = {
+            elo: Math.max(1000, oppCur.elo - Math.round(instansiDelta * 0.6)),
+            matches: oppCur.matches + 1,
+            correctAnswers: oppCur.correctAnswers + oppScore,
+            totalQuestions: oppCur.totalQuestions + finalRecords.length,
+          };
+        }
+
+        const nextH2H = { ...prev.headToHead };
+        const h2hEntry = nextH2H[opp.instansi.code] ?? { wins: 0, losses: 0, draws: 0 };
+        nextH2H[opp.instansi.code] = {
+          wins: h2hEntry.wins + (outcome === "win" ? 1 : 0),
+          losses: h2hEntry.losses + (outcome === "loss" ? 1 : 0),
+          draws: h2hEntry.draws + (outcome === "draw" ? 1 : 0),
+        };
+
+        const nextGames = prev.gamesPlayed + 1;
+        const nextWins = prev.wins + (outcome === "win" ? 1 : 0);
+        const nextBestStreak = Math.max(prev.bestStreak, nextStreak);
+        const nextAchievements = new Set(prev.achievements);
+
+        if (nextWins >= 1) nextAchievements.add("first_win");
+        if (nextGames >= 10) nextAchievements.add("ten_games");
+        if (nextWins >= 10) nextAchievements.add("ten_wins");
+        if (nextBestStreak >= 3) nextAchievements.add("streak_3");
+        if (nextElo >= 1300) nextAchievements.add("elo_1300");
+        if (nextElo >= 1500) nextAchievements.add("elo_1500");
+        if (Object.keys(nextH2H).length >= 5) nextAchievements.add("five_instansi");
+        if (playerScore >= MATCH_LENGTH) nextAchievements.add("perfect_5");
+        if (finalRecords.some((r) => r.playerFast)) nextAchievements.add("fast_answer");
+        if (nextPlayedTopics.length >= DUEL_TOPICS.length) nextAchievements.add("all_topics");
+        if (daily.winTwoStreakDone) nextAchievements.add("daily_done");
+        if (diff === "hots" && outcome === "win") nextAchievements.add("hots_win");
+
+        return {
+          ...prev,
+          elo: nextElo,
+          topicElos: nextTopicElos,
+          playedTopics: nextPlayedTopics,
+          gamesPlayed: nextGames,
+          wins: nextWins,
+          draws: prev.draws + (outcome === "draw" ? 1 : 0),
+          losses: prev.losses + (outcome === "loss" ? 1 : 0),
+          totalCorrect: prev.totalCorrect + playerScore,
+          totalQuestions: prev.totalQuestions + finalRecords.length,
+          currentStreak: nextStreak,
+          bestStreak: nextBestStreak,
+          instansiRatings: nextRatings,
+          headToHead: nextH2H,
+          achievements: Array.from(nextAchievements),
+          history: [historyItem, ...prev.history].slice(0, 25),
+          daily,
+          weekly,
+        };
+      });
+    },
+    [clearRoundTimers, matchTopic, state.elo, state.gamesPlayed, state.instansiCode, state.instansiRatings]
+  );
+
+  const beginQuestionRef = useRef<
+    ((idx: number, diff: DuelDifficulty, plan: PlannedOpponentAnswer[]) => void) | null
+  >(null);
+
+  const advanceAfterReveal = useCallback(() => {
+    if (revealTimeoutRef.current) {
+      window.clearTimeout(revealTimeoutRef.current);
+      revealTimeoutRef.current = null;
+    }
+    const nextIdx = currentIdxRef.current + 1;
+    if (nextIdx >= questionsRef.current.length) {
+      finalizeMatch(recordsRef.current, false);
+    } else {
+      beginQuestionRef.current?.(nextIdx, matchDiffRef.current, oppPlanRef.current);
+    }
+  }, [finalizeMatch]);
+
+  // Reveal round ONLY when BOTH player and opponent have answered (or timer hits 0)
+  const triggerRevealRound = useCallback(
+    (finalPlayer: PlayerPickState, finalOpp: OppPickState) => {
+      if (roundStageRef.current === "revealing") return;
+      clearRoundTimers();
+
+      const idx = currentIdxRef.current;
+      const q = questionsRef.current[idx];
+      if (!q) return;
+      const maxSec = DUEL_TIME_LIMIT_SEC[matchDiffRef.current];
+
+      const isCorrect = finalPlayer.key !== null && finalPlayer.key === q.correctKey;
+      const pPts = calculateQuestionPoints(isCorrect, finalPlayer.timeMs, maxSec);
+      const oPts = calculateQuestionPoints(finalOpp.isCorrect, finalOpp.timeMs, maxSec);
+
+      const newRec: ActiveAnswerRecord = {
+        question: q,
+        chosenKey: finalPlayer.key,
+        isCorrect,
+        timeMs: finalPlayer.timeMs,
+        playerPoints: pPts.total,
+        playerBase: pPts.base,
+        playerSpeedBonus: pPts.speedBonus,
+        playerFast: pPts.isFast,
+        tabLeft: finalPlayer.tabLeft,
+        timedOut: finalPlayer.timedOut,
+        oppChosenKey: finalOpp.chosenKey,
+        oppCorrect: finalOpp.isCorrect,
+        oppTimeMs: finalOpp.timeMs,
+        oppPoints: oPts.total,
+      };
+
+      const updated = [...recordsRef.current, newRec];
+      recordsRef.current = updated;
+      setRecords(updated);
+      setPlayerPick(finalPlayer);
+      playerPickRef.current = finalPlayer;
+      setOppPick(finalOpp);
+      oppPickRef.current = finalOpp;
+      setRoundStage("revealing");
+      roundStageRef.current = "revealing";
+
+      if (prefsRef.current.soundEnabled) {
+        if (isCorrect) playCorrectSound();
+        else playWrongSound();
+      }
+
+      // Occasional organic opponent reaction on reveal
+      if (opponentRef.current && !prefsRef.current.muteReactions && Math.random() < 0.25) {
+        const msg = finalOpp.isCorrect ? "Mantap!" : "Susah 😅";
+        triggerBubble("opp", msg);
+      }
+
+      revealTimeoutRef.current = window.setTimeout(() => {
+        advanceAfterReveal();
+      }, 2200);
+    },
+    [advanceAfterReveal, clearRoundTimers, triggerBubble]
+  );
+
+  // Start independent countdown & independent opponent timer
+  const beginQuestion = useCallback(
+    (idx: number, diff: DuelDifficulty, plan: PlannedOpponentAnswer[]) => {
+      clearRoundTimers();
+      const limitMs = DUEL_TIME_LIMIT_SEC[diff] * 1000;
+      setCurrentIdx(idx);
+      currentIdxRef.current = idx;
+      setPlayerPick(null);
+      playerPickRef.current = null;
+      setOppPick(null);
+      oppPickRef.current = null;
+      setRoundStage("active");
+      roundStageRef.current = "active";
+      setRemainingMs(limitMs);
+      qStartRef.current = Date.now();
+
+      const oppEntry = plan[idx];
+      if (oppEntry) {
+        const fireAt = Math.min(limitMs - 250, Math.max(1200, oppEntry.responseTimeMs));
+        oppTimeoutRef.current = window.setTimeout(() => {
+          if (roundStageRef.current !== "active") return;
+          const resolvedOpp: OppPickState = {
+            chosenKey: oppEntry.chosenKey,
+            isCorrect: oppEntry.isCorrect,
+            timeMs: fireAt,
+          };
+          setOppPick(resolvedOpp);
+          oppPickRef.current = resolvedOpp;
+
+          if (playerPickRef.current) {
+            // Player already answered & was organically waiting -> reveal now!
+            triggerRevealRound(playerPickRef.current, resolvedOpp);
+          } else {
+            // Opponent finished FIRST -> inline status updates automatically + keep soft ping sound
+            if (prefsRef.current.soundEnabled) playOpponentDoneSound();
+          }
+        }, fireAt);
+      }
+
+      timerRef.current = window.setInterval(() => {
+        const elapsed = Date.now() - qStartRef.current;
+        const left = Math.max(0, limitMs - elapsed);
+        setRemainingMs(left);
+        if (left <= 0) {
+          if (timerRef.current) {
+            window.clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
+          if (roundStageRef.current !== "active") return;
+
+          const pFinal: PlayerPickState = playerPickRef.current ?? {
+            key: null,
+            timeMs: limitMs,
+            timedOut: true,
+          };
+          const oEntry = oppPlanRef.current[currentIdxRef.current];
+          const oFinal: OppPickState = oppPickRef.current ?? {
+            chosenKey: oEntry?.chosenKey ?? "",
+            isCorrect: oEntry?.isCorrect ?? false,
+            timeMs: limitMs,
+          };
+          triggerRevealRound(pFinal, oFinal);
+        }
+      }, 100);
+    },
+    [clearRoundTimers, triggerRevealRound]
+  );
+
+  useEffect(() => {
+    beginQuestionRef.current = beginQuestion;
+  }, [beginQuestion]);
+
+  // Player locks in an answer (DOES NOT force opponent to answer!)
+  const handleSelectAnswer = useCallback(
+    (chosenKey: string) => {
+      if (
+        phaseRef.current !== "playing" ||
+        roundStageRef.current !== "active" ||
+        playerPickRef.current
+      ) {
+        return;
+      }
+
+      const limitMs = DUEL_TIME_LIMIT_SEC[matchDiffRef.current] * 1000;
+      const timeMs = Math.min(limitMs, Math.max(250, Date.now() - qStartRef.current));
+      const locked: PlayerPickState = { key: chosenKey, timeMs };
+      setPlayerPick(locked);
+      playerPickRef.current = locked;
+
+      if (oppPickRef.current) {
+        // Opponent had already answered -> reveal immediately!
+        triggerRevealRound(locked, oppPickRef.current);
+      }
+      // Otherwise: leave opponent timeout & countdown running organically!
+    },
+    [triggerRevealRound]
+  );
+
+  // Strict Tab-Switch Fair-Play Rule (Ranked, matching Smartest Country)
+  useEffect(() => {
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      if (
+        phaseRef.current !== "playing" ||
+        !isRankedRef.current ||
+        roundStageRef.current !== "active" ||
+        playerPickRef.current
+      ) {
+        return;
+      }
+      const limitMs = DUEL_TIME_LIMIT_SEC[matchDiffRef.current] * 1000;
+      const elapsed = Math.min(limitMs, Math.max(250, Date.now() - qStartRef.current));
+      const penalized: PlayerPickState = { key: null, timeMs: elapsed, tabLeft: true };
+      setPlayerPick(penalized);
+      playerPickRef.current = penalized;
+
+      if (oppPickRef.current) {
+        triggerRevealRound(penalized, oppPickRef.current);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [triggerRevealRound]);
+
+  // Keyboard shortcuts (A-E or 1-5)
+  useEffect(() => {
+    if (phase !== "playing" || roundStage !== "active" || playerPick) return;
+    const currentQ = questions[currentIdx];
+    if (!currentQ) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        showDisplayModal ||
+        showInstansiModal ||
+        showFriendModal ||
+        showAllTopicsModal ||
+        showHowToModal ||
+        showQuitModal
+      ) {
+        return;
+      }
+      const key = e.key.toUpperCase();
+      const map: Record<string, number> = {
+        A: 0,
+        B: 1,
+        C: 2,
+        D: 3,
+        "1": 0,
+        "2": 1,
+        "3": 2,
+        "4": 3,
+      };
+      const idx = map[key];
+      if (idx !== undefined && currentQ.options[idx]) {
+        e.preventDefault();
+        handleSelectAnswer(currentQ.options[idx].key);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    phase,
+    roundStage,
+    playerPick,
+    questions,
+    currentIdx,
+    handleSelectAnswer,
+    showDisplayModal,
+    showInstansiModal,
+    showFriendModal,
+    showAllTopicsModal,
+    showHowToModal,
+    showQuitModal,
+  ]);
+
+  // Start Ranked Match
+  const startRankedMatch = useCallback(
+    (overrideDiff?: DuelDifficulty, overrideTopic?: DuelTopicFilter) => {
+      const diff = overrideDiff ?? difficulty;
+      const top = overrideTopic ?? topic;
+      clearRoundTimers();
+      if (matchingTimeoutRef.current) window.clearTimeout(matchingTimeoutRef.current);
+
+      const rival = createSimulatedOpponent(state.instansiCode, state.elo);
+      const qList = generateDuelQuestions(top, diff, MATCH_LENGTH);
+      const plan = planOpponentAnswers({
+        opponentElo: rival.elo,
+        difficulty: diff,
+        questions: qList,
+      });
+
+      setIsRankedMatch(true);
+      isRankedRef.current = true;
+      setMatchSeed(null);
+      setMatchDifficulty(diff);
+      matchDiffRef.current = diff;
+      setMatchTopic(top);
+      setOpponent({ nickname: rival.nickname, instansi: rival.instansi, elo: rival.elo });
+      opponentRef.current = { nickname: rival.nickname, instansi: rival.instansi, elo: rival.elo };
+      setQuestions(qList);
+      questionsRef.current = qList;
+      setOppPlan(plan);
+      oppPlanRef.current = plan;
+      setRecords([]);
+      recordsRef.current = [];
+      setLastMatchSummary(null);
+      setPlayerBubble(null);
+      setOppBubble(null);
+      setActiveTab("main");
+      setPhase("matching");
+
+      const delay = state.prefs.fewerAnimations ? 400 : 1450;
+      matchingTimeoutRef.current = window.setTimeout(() => {
+        setPhase("playing");
+        phaseRef.current = "playing";
+        beginQuestion(0, diff, plan);
+      }, delay);
+    },
+    [beginQuestion, clearRoundTimers, difficulty, state.elo, state.instansiCode, state.prefs.fewerAnimations, topic]
+  );
+
+  // Start Unranked Rematch against the same opponent
+  const startRematch = useCallback(() => {
+    if (!opponent) return;
+    clearRoundTimers();
+    if (matchingTimeoutRef.current) window.clearTimeout(matchingTimeoutRef.current);
+
+    const qList = generateDuelQuestions(matchTopic, matchDifficulty, MATCH_LENGTH);
+    const plan = planOpponentAnswers({
+      opponentElo: opponent.elo,
+      difficulty: matchDifficulty,
+      questions: qList,
+    });
+
+    setIsRankedMatch(false);
+    isRankedRef.current = false;
+    setMatchSeed(null);
+    setQuestions(qList);
+    questionsRef.current = qList;
+    setOppPlan(plan);
+    oppPlanRef.current = plan;
+    setRecords([]);
+    recordsRef.current = [];
+    setLastMatchSummary(null);
+    setPlayerBubble(null);
+    setOppBubble(null);
+    setPhase("matching");
+
+    const delay = state.prefs.fewerAnimations ? 350 : 950;
+    matchingTimeoutRef.current = window.setTimeout(() => {
+      setPhase("playing");
+      phaseRef.current = "playing";
+      beginQuestion(0, matchDifficulty, plan);
+    }, delay);
+  }, [beginQuestion, clearRoundTimers, matchDifficulty, matchTopic, opponent, state.prefs.fewerAnimations]);
+
+  // Start Unranked Friend Challenge
+  const startFriendMatch = useCallback(
+    (challenge?: FriendChallengePayload) => {
+      clearRoundTimers();
+      if (matchingTimeoutRef.current) window.clearTimeout(matchingTimeoutRef.current);
+
+      const diff: DuelDifficulty = challenge ? challenge.difficulty : difficulty;
+      const top: DuelTopicFilter =
+        challenge && DUEL_TOPICS.some((t) => t.id === challenge.topic)
+          ? (challenge.topic as DuelTopicFilter)
+          : topic;
+      const seed = challenge ? challenge.seed : Math.floor(Math.random() * 2147483000) + 1;
+
+      const qList = generateDuelQuestions(top, diff, MATCH_LENGTH, seed);
+
+      let oppInfo: { nickname: string; instansi: Instansi; elo: number };
+      let plan: PlannedOpponentAnswer[];
+
+      if (challenge) {
+        oppInfo = {
+          nickname: challenge.challengerName,
+          instansi: getInstansi(challenge.challengerInstansi),
+          elo: 1200,
+        };
+        const avgMs = Math.max(
+          4500,
+          Math.min(
+            DUEL_TIME_LIMIT_SEC[diff] * 1000 - 1500,
+            Math.round((challenge.challengerTimeMs || 60000) / MATCH_LENGTH)
+          )
+        );
+        plan = qList.map((q, i) => {
+          const ok = i < challenge.challengerScore;
+          const wrongKey =
+            q.options.find((o) => o.key !== q.correctKey)?.key ?? q.correctKey;
+          return {
+            chosenKey: ok ? q.correctKey : wrongKey,
+            isCorrect: ok,
+            responseTimeMs: Math.round(avgMs + (i - 2) * 800),
+          };
+        });
+      } else {
+        oppInfo = {
+          nickname: "Tantangan Teman",
+          instansi: getInstansi(
+            INSTANSI_LIST.find((i) => i.code !== state.instansiCode)?.code ?? "bps"
+          ),
+          elo: 1200,
+        };
+        plan = qList.map((q) => ({
+          chosenKey: "",
+          isCorrect: false,
+          responseTimeMs: DUEL_TIME_LIMIT_SEC[diff] * 1000,
+        }));
+      }
+
+      setShowFriendModal(false);
+      setFriendError(null);
+      setIncomingChallenge(null);
+      setIsRankedMatch(false);
+      isRankedRef.current = false;
+      setMatchSeed(seed);
+      setMatchDifficulty(diff);
+      matchDiffRef.current = diff;
+      setMatchTopic(top);
+      setOpponent(oppInfo);
+      opponentRef.current = oppInfo;
+      setQuestions(qList);
+      questionsRef.current = qList;
+      setOppPlan(plan);
+      oppPlanRef.current = plan;
+      setRecords([]);
+      recordsRef.current = [];
+      setLastMatchSummary(null);
+      setPlayerBubble(null);
+      setOppBubble(null);
+      setActiveTab("main");
+      setPhase("matching");
+
+      const delay = state.prefs.fewerAnimations ? 350 : 950;
+      matchingTimeoutRef.current = window.setTimeout(() => {
+        setPhase("playing");
+        phaseRef.current = "playing";
+        beginQuestion(0, diff, plan);
+      }, delay);
+    },
+    [beginQuestion, clearRoundTimers, difficulty, state.instansiCode, state.prefs.fewerAnimations, topic]
+  );
+
+  const handleConfirmForfeit = () => {
+    setShowQuitModal(false);
+    if (phase === "playing" && isRankedMatch) {
+      finalizeMatch(recordsRef.current, true);
+    } else {
+      clearRoundTimers();
+      setPhase("lobby");
+      setActiveTab("main");
+    }
+  };
+
+  const handleCopyChallenge = useCallback(async () => {
+    if (!lastMatchSummary) return;
+    const seed = matchSeed ?? Math.floor(Math.random() * 2147483000) + 1;
+    const code = encodeFriendChallenge({
+      seed,
+      topic: lastMatchSummary.topic,
+      difficulty: lastMatchSummary.difficulty,
+      challengerName: state.nickname,
+      challengerInstansi: state.instansiCode,
+      challengerScore: lastMatchSummary.playerScore,
+      challengerTimeMs: lastMatchSummary.playerTimeMs,
+    });
+    const url = `${window.location.origin}${window.location.pathname}?tantangan=${code}`;
+    const text = `Tantang aku di Duel TIU Instansi! (${getInstansi(state.instansiCode).shortName} · ${lastMatchSummary.playerScore}/5 benar, ${formatSeconds(lastMatchSummary.playerTimeMs)}, ${lastMatchSummary.difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"})\n${url}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg("Link tantangan berhasil disalin!");
+      window.setTimeout(() => setCopiedMsg(null), 2800);
+    } catch {
+      setCopiedMsg(`Kode: ${code}`);
+    }
+  }, [lastMatchSummary, matchSeed, state.instansiCode, state.nickname]);
+
+  const handleAcceptFriendCode = () => {
+    const decoded = decodeFriendChallenge(friendCodeInput);
+    if (!decoded) {
+      setFriendError("Kode atau tautan tantangan tidak valid.");
+      return;
+    }
+    startFriendMatch(decoded);
+  };
+
+  const handleSaveNickname = () => {
+    const clean = nicknameDraft.trim().slice(0, 24) || "Pejuang SKD";
+    setState((prev) => ({ ...prev, nickname: clean }));
+    setNicknameDraft(clean);
+    setEditingNickname(false);
+  };
+
+  const playerInstansi = useMemo(() => getInstansi(state.instansiCode), [state.instansiCode]);
+
+  const rankedInstansi = useMemo(() => {
+    const periodOffset = rankPeriod === "minggu" ? -6 : rankPeriod === "alltime" ? 8 : 0;
+    const periodMult = rankPeriod === "minggu" ? 0.28 : rankPeriod === "alltime" ? 3.2 : 1;
+    return [...INSTANSI_LIST]
+      .map((item, idx) => {
+        const entry = state.instansiRatings[item.code];
+        const baseElo = entry ? entry.elo : item.baseElo;
+        const elo = baseElo + (rankPeriod === "musim" ? 0 : ((idx % 5) - 2) * 3 + periodOffset);
+        const matches = Math.max(1, Math.round((entry?.matches ?? 300) * periodMult));
+        const acc =
+          entry && entry.totalQuestions > 0
+            ? Math.round((entry.correctAnswers / entry.totalQuestions) * 100)
+            : 60;
+        return { ...item, elo, matches, acc };
+      })
+      .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
+      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }, [state.instansiRatings, rankPeriod]);
+
+  const playerInstansiRank = useMemo(
+    () => rankedInstansi.find((r) => r.code === state.instansiCode) ?? rankedInstansi[0],
+    [rankedInstansi, state.instansiCode]
+  );
+
+  const previewInstansi = useMemo(() => {
+    const pick = INSTANSI_LIST[previewIdx % INSTANSI_LIST.length];
+    return pick.code === state.instansiCode
+      ? INSTANSI_LIST[(previewIdx + 1) % INSTANSI_LIST.length]
+      : pick;
+  }, [previewIdx, state.instansiCode]);
+
+  const filteredInstansiModal = useMemo(() => {
+    const q = instansiSearch.trim().toLowerCase();
+    return INSTANSI_LIST.filter((item) => {
+      if (instansiGroupFilter !== "Semua" && item.group !== instansiGroupFilter) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.shortName.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q)
+      );
+    });
+  }, [instansiSearch, instansiGroupFilter]);
+
+  const filteredLeaderboard = useMemo(() => {
+    const q = rankSearch.trim().toLowerCase();
+    return rankedInstansi.filter((item) => {
+      if (rankGroupFilter !== "Semua" && item.group !== rankGroupFilter) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.shortName.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q)
+      );
+    });
+  }, [rankedInstansi, rankSearch, rankGroupFilter]);
+
+  const currentQuestion = questions[currentIdx] ?? null;
+  const maxTimeSec = DUEL_TIME_LIMIT_SEC[matchDifficulty];
+  const timerPct = Math.max(0, Math.min(100, (remainingMs / (maxTimeSec * 1000)) * 100));
+  const timerDanger = remainingMs <= 5000;
+  const playerLiveScore = records.filter((r) => r.isCorrect).length;
+  const oppLiveScore = records.filter((r) => r.oppCorrect).length;
+  const playerLivePoints = records.reduce((sum, r) => sum + r.playerPoints, 0);
+  const oppLivePoints = records.reduce((sum, r) => sum + r.oppPoints, 0);
+
+  const handleShareResult = useCallback(async () => {
+    if (!lastMatchSummary || !opponent) return;
+    const verdict =
+      lastMatchSummary.outcome === "win"
+        ? "Menang"
+        : lastMatchSummary.outcome === "loss"
+        ? "Kalah"
+        : "Seri";
+    const row = records.map((r) => (r.isCorrect ? "🟨" : "🟥")).join("");
+    const text = `Duel TIU Instansi — ${verdict}! (${lastMatchSummary.playerPoints} - ${lastMatchSummary.opponentPoints} poin)\n${playerInstansi.shortName} vs ${opponent.instansi.shortName}\n${row} (${lastMatchSummary.playerScore}/5 benar · ${formatSeconds(lastMatchSummary.playerTimeMs)})\nFormat: ${lastMatchSummary.difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg("Hasil duel berhasil disalin!");
+      window.setTimeout(() => setCopiedMsg(null), 2600);
+    } catch {
+      setCopiedMsg("Tidak dapat menyalin otomatis.");
+    }
+  }, [lastMatchSummary, opponent, playerInstansi.shortName, records]);
+  const tierInfo = getRatingTier(state.elo);
+  const winRate =
+    state.gamesPlayed > 0 ? `${Math.round((state.wins / state.gamesPlayed) * 100)}%` : "—";
+  const overallAcc =
+    state.totalQuestions > 0
+      ? `${Math.round((state.totalCorrect / state.totalQuestions) * 100)}%`
+      : "—";
+  const darkCards = state.prefs.darkQuestionCards;
+  const inMatchFocus = phase === "matching" || phase === "playing";
+  const lastRoundRecord = roundStage === "revealing" ? records[records.length - 1] ?? null : null;
+  const selectedTopicLabel = DUEL_TOPICS.find((t) => t.id === topic)?.label ?? topic;
+  const isTopicInMain = LOBBY_MAIN_TOPICS.includes(topic);
+  const lobbyTopicPills: DuelTopicFilter[] = isTopicInMain
+    ? LOBBY_MAIN_TOPICS
+    : [...LOBBY_MAIN_TOPICS.slice(0, 3), topic];
+
+  const instansiDetailObj = selectedInstansiDetail
+    ? rankedInstansi.find((i) => i.code === selectedInstansiDetail) ?? null
+    : null;
+
+  const filteredOnboardingInstansi = useMemo(() => {
+    const q = onboardingSearch.trim().toLowerCase();
+    return INSTANSI_LIST.filter((item) => {
+      if (onboardingGroup !== "Semua" && item.group !== onboardingGroup) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.shortName.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q)
+      );
+    });
+  }, [onboardingSearch, onboardingGroup]);
+
+  const handleCompleteOnboarding = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const finalName = onboardingName.trim().slice(0, 24) || generateRandomUsername();
+    setState((prev) => ({
+      ...prev,
+      hasOnboarded: true,
+      nickname: finalName,
+      instansiCode: onboardingInstansi,
+    }));
+    setNicknameDraft(finalName);
+    if (incomingChallenge) {
+      setShowFriendModal(true);
+    }
+  };
+
+  if (hydrated && !state.hasOnboarded) {
+    const chosenInst = getInstansi(onboardingInstansi);
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 text-[#fffdf8]">
+        <form
+          onSubmit={handleCompleteOnboarding}
+          className="w-full max-w-xl rounded-3xl border border-[#243980] bg-[#101b42]/95 p-6 sm:p-8 shadow-[0_28px_70px_rgba(4,9,26,0.65)] animate-fade-up"
+        >
+          {/* Brand Header */}
+          <div className="flex flex-col items-center text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#d6ff43] text-[#09112b] shadow-md">
+              <Swords className="h-6 w-6" />
+            </span>
+            <h1 className="mt-4 text-2xl font-black tracking-tight text-[#fffdf8] sm:text-3xl">
+              Masuk ke Duel TIU Instansi
+            </h1>
+            <p className="mt-1.5 max-w-md text-xs text-[#dce5ff]/75 sm:text-sm">
+              Cukup atur username (sudah dibuat acak) dan pilih Kementerian/Lembaga yang ingin kamu bela di perangkat ini.
+            </p>
+          </div>
+
+          {/* Preview Selected Profile */}
+          <div className="mt-6 flex items-center gap-3.5 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
+            <InstansiBadge instansi={chosenInst} size="md" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-extrabold text-[#fffdf8]">
+                {onboardingName.trim() || "Username acak"}
+              </p>
+              <p className="truncate text-xs text-[#d6ff43] font-semibold">
+                {chosenInst.shortName}
+              </p>
+              <p className="truncate text-[11px] text-[#dce5ff]/60">{chosenInst.name}</p>
+            </div>
+          </div>
+
+          {/* Username input + Randomize button */}
+          <div className="mt-5">
+            <label
+              htmlFor="onboarding-username"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#dce5ff]/70"
+            >
+              Username
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="onboarding-username"
+                value={onboardingName}
+                onChange={(e) => setOnboardingName(e.target.value)}
+                maxLength={24}
+                placeholder="Masukkan username..."
+                className="flex-1 rounded-xl border border-[#243980] bg-[#0b1536] px-4 py-2.5 text-sm font-bold text-[#fffdf8] placeholder:text-[#dce5ff]/40 focus:border-[#d6ff43] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setOnboardingName(generateRandomUsername())}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#243980] bg-[#162456] px-3.5 py-2.5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] cursor-pointer"
+                title="Buat username acak baru"
+              >
+                <Shuffle className="h-4 w-4" />
+                <span>Acak</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Instansi Selector */}
+          <div className="mt-5">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#dce5ff]/70">
+                Pilih Instansi
+              </span>
+              <span className="text-[11px] font-semibold text-[#dce5ff]/55">
+                {INSTANSI_LIST.length} instansi SSCASN
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#dce5ff]/50" />
+                <input
+                  type="text"
+                  value={onboardingSearch}
+                  onChange={(e) => setOnboardingSearch(e.target.value)}
+                  placeholder="Cari kementerian atau lembaga..."
+                  className="w-full rounded-xl border border-[#243980] bg-[#0b1536] py-2 pl-9 pr-3 text-xs text-[#fffdf8] placeholder:text-[#dce5ff]/40 focus:border-[#d6ff43] focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                {(["Semua", "Kementerian", "Lembaga"] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setOnboardingGroup(g)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                      onboardingGroup === g
+                        ? "bg-[#2143d8] text-[#fffdf8]"
+                        : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-2.5 max-h-56 overflow-y-auto pr-1 space-y-1.5">
+              {filteredOnboardingInstansi.map((item) => {
+                const active = item.code === onboardingInstansi;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => setOnboardingInstansi(item.code)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? "border-[#d6ff43] bg-[#162456]"
+                        : "border-[#243980]/60 bg-[#0b1536] hover:border-[#2143d8]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <InstansiBadge instansi={item} size="xs" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-[#fffdf8]">
+                          {item.shortName}
+                        </p>
+                        <p className="truncate text-[11px] text-[#dce5ff]/60">
+                          {item.name} · {item.group}
+                        </p>
+                      </div>
+                    </div>
+                    {active && <Check className="h-4 w-4 shrink-0 text-[#d6ff43]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Submit CTA */}
+          <button
+            type="submit"
+            className="btn-3d-lime mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] px-6 text-base font-extrabold text-[#09112b] cursor-pointer"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            Masuk &amp; Mulai Main
+          </button>
+
+          <p className="mt-3 text-center text-[11px] text-[#dce5ff]/55">
+            Tanpa password atau email · Username &amp; instansi bisa diubah kapan saja di profil.
+          </p>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`text-[#fffdf8] flex flex-col ${
+        phase === "playing"
+          ? "h-dvh overflow-hidden"
+          : inMatchFocus
+          ? "min-h-screen"
+          : "min-h-screen pb-16 md:pb-0"
+      }`}
+    >
+      {/* === TOP NAVIGATION BAR === */}
+      <header className="z-30 shrink-0 bg-transparent">
+        <div
+          className={`mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 ${
+            inMatchFocus ? "h-13" : "h-15"
+          }`}
+        >
+          <div className="flex items-center gap-3 sm:gap-5">
+            <button
+              type="button"
+              onClick={() => {
+                if (phase === "playing" && isRankedMatch) {
+                  setShowQuitModal(true);
+                  return;
+                }
+                clearRoundTimers();
+                setPhase("lobby");
+                setActiveTab("main");
+              }}
+              className="flex items-center gap-2.5 group cursor-pointer"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d6ff43]/40 bg-[#d6ff43]/15 text-[#d6ff43] transition-transform group-hover:scale-105">
+                <Swords className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-sm font-extrabold tracking-tight text-[#fffdf8] sm:text-base">
+                Duel TIU
+              </span>
+            </button>
+
+            {!inMatchFocus && (
+              <nav className="hidden items-center gap-1 md:flex" aria-label="Menu utama">
+                {(
+                  [
+                    ["main", "Main", Play],
+                    ["peringkat", "Peringkat", Trophy],
+                    ["tantangan", "Tantangan", Target],
+                    ["statistik", "Kamu", BarChart3],
+                  ] as const
+                ).map(([tab, label, Icon]) => {
+                  const active = activeTab === tab && phase === "lobby";
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        setPhase("lobby");
+                        setActiveTab(tab);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[#dce5ff]/14 text-[#d6ff43] ring-1 ring-[#dce5ff]/20"
+                          : "text-[#dce5ff]/80 hover:bg-[#dce5ff]/8 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+          </div>
+
+          {inMatchFocus ? (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#d6ff43] px-3.5 py-1.5 text-xs font-extrabold text-[#09112b] shadow-sm">
+                {matchDifficulty === "hots" ? <Flame className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
+                {DUEL_TOPICS.find((t) => t.id === matchTopic)?.shortLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowQuitModal(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#dce5ff]/25 bg-[#0a1438]/60 text-[#dce5ff]/80 hover:border-[#e43d2f] hover:text-[#ff8b80] cursor-pointer"
+                title="Keluar pertandingan"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDisplayModal(true)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#dce5ff]/22 bg-[#0a1438]/55 text-[#dce5ff] transition-colors hover:border-[#d6ff43]/60 hover:text-[#fffdf8] cursor-pointer"
+                title="Display & suara"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowInstansiModal(true)}
+                className="flex items-center gap-2 rounded-full border border-[#dce5ff]/25 bg-[#0a1438]/65 pl-1.5 pr-1.5 py-1 text-left transition-colors hover:border-[#d6ff43]/60 cursor-pointer"
+                title="Ganti instansi atau username"
+              >
+                <InstansiBadge instansi={playerInstansi} size="xs" />
+                <span className="hidden max-w-[110px] truncate text-xs font-bold text-[#fffdf8] sm:inline">
+                  {state.nickname}
+                </span>
+                <span className="rounded-full bg-[#d6ff43] px-2 py-0.5 text-[11px] font-black text-[#09112b] tabular-nums">
+                  {state.elo}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* === MAIN CONTENT === */}
+      <main
+        className={`mx-auto w-full flex-1 ${
+          phase === "playing"
+            ? "max-w-3xl flex flex-col justify-between px-4 py-2 sm:px-6 sm:py-3 min-h-0"
+            : "max-w-6xl px-4 py-4 sm:px-6 sm:py-6"
+        }`}
+      >
+        {/* ---------------- LOBBY: TAB MAIN (OPEN-CANVAS MATCHING PHOTO 3) ---------------- */}
+        {phase === "lobby" && activeTab === "main" && (
+          <div className="grid gap-6 lg:grid-cols-[1fr_320px] items-start animate-fade-up">
+            {/* Open-Canvas Left Match Setup */}
+            <section className="flex flex-col items-center pt-1 sm:pt-3">
+              <h1 className="text-center text-xl font-extrabold tracking-tight leading-tight text-[#fffdf8] sm:text-[28px] lg:text-[32px]">
+                Instansi mana yang paling siap SKD TIU?
+              </h1>
+
+              {/* Open Face-Off (tilted -5deg vs +5deg, dashed divider + vs) */}
+              <div className="relative mt-6 grid w-full max-w-[620px] grid-cols-[1fr_auto_1fr] items-start gap-4 sm:gap-8">
+                {/* Player */}
+                <div className="flex flex-col items-center text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowInstansiModal(true)}
+                    className={`cursor-pointer ${
+                      state.prefs.fewerAnimations ? "-rotate-5" : "animate-soft-float-left"
+                    }`}
+                    title="Ganti instansi"
+                  >
+                    <InstansiBadge instansi={playerInstansi} size="lg" />
+                  </button>
+                  <p className="mt-3 text-xs font-semibold text-[#dce5ff]/75">
+                    {playerInstansi.shortName} · Kamu
+                  </p>
+                  <p className="mt-0.5 text-4xl font-black tracking-tight text-[#fffdf8] tabular-nums leading-none">
+                    {state.elo}
+                  </p>
+                  <p className="mt-1 text-xs font-bold text-[#d6ff43]">
+                    {tierInfo.name}
+                    {tierInfo.nextTierName ? ` · ${tierInfo.pointsToNext} poin lagi ke ${tierInfo.nextTierName}` : ""}
+                  </p>
+                </div>
+
+                {/* Dashed center line + vs circle */}
+                <div className="relative flex flex-col items-center justify-center self-stretch py-2">
+                  <div className="h-full border-l-2 border-dashed border-[#dce5ff]/25" />
+                  <span className="absolute top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#dce5ff]/30 bg-[#112054] text-xs font-black text-[#dce5ff]">
+                    vs
+                  </span>
+                </div>
+
+                {/* Opponent mystery */}
+                <div className="flex flex-col items-center text-center">
+                  <div className="tilt-right">
+                    <InstansiBadge instansi={previewInstansi} size="lg" mystery />
+                  </div>
+                  <p className="mt-3 text-xs font-semibold text-[#dce5ff]/70">melawan</p>
+                  <p className="mt-0.5 text-xl font-extrabold text-[#fffdf8] sm:text-2xl leading-tight">
+                    Lawan acak
+                  </p>
+                  <p className="mt-1 text-xs text-[#dce5ff]/60">dari instansi SSCASN lain</p>
+                </div>
+              </div>
+
+              {/* Topic Picker (4 pills + Semua topik) */}
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
+                {lobbyTopicPills.map((tId) => {
+                  const info = DUEL_TOPICS.find((t) => t.id === tId)!;
+                  const active = topic === tId;
+                  return (
+                    <button
+                      key={tId}
+                      type="button"
+                      onClick={() => setTopic(tId)}
+                      className={`min-h-[40px] rounded-full px-4 text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? "bg-[#fffdf8] text-[#09112b] shadow-sm"
+                          : "border border-[#dce5ff]/28 bg-[#0a1438]/40 text-[#dce5ff]/90 hover:border-[#d6ff43]/60 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      {info.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setShowAllTopicsModal(true)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border-[1.5px] border-[#d6ff43] bg-[#0a1438]/40 px-4 text-xs font-bold text-[#d6ff43] transition-colors hover:bg-[#d6ff43] hover:text-[#09112b] cursor-pointer"
+                >
+                  <Grid3X3 className="h-3.5 w-3.5" />
+                  Semua topik
+                </button>
+              </div>
+
+              {/* Difficulty Segmented Switch (Standard 40s vs HOTS 90s) */}
+              <div className="mt-3.5 grid w-full max-w-[540px] grid-cols-2 overflow-hidden rounded-xl border border-[#dce5ff]/28 bg-[#0a1438]/45 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setDifficulty("standard")}
+                  className={`flex flex-col items-center justify-center rounded-[10px] py-2 px-3 transition-all cursor-pointer ${
+                    difficulty === "standard"
+                      ? "bg-[#fffdf8] text-[#09112b] shadow-sm"
+                      : "text-[#dce5ff]/85 hover:text-[#fffdf8]"
+                  }`}
+                >
+                  <span className="text-sm font-extrabold">Standard</span>
+                  <span className="text-[10px] font-medium opacity-75">Reguler · Maks 45 dtk</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDifficulty("hots")}
+                  className={`flex flex-col items-center justify-center rounded-[10px] py-2 px-3 transition-all cursor-pointer ${
+                    difficulty === "hots"
+                      ? "bg-[#fffdf8] text-[#09112b] shadow-sm"
+                      : "text-[#dce5ff]/85 hover:text-[#fffdf8]"
+                  }`}
+                >
+                  <span className="text-sm font-extrabold flex items-center gap-1.5">
+                    HOTS
+                    <span className="rounded-full bg-[#d6ff43] px-1.5 py-0.5 text-[10px] font-black text-[#09112b]">
+                      +50%
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-medium opacity-75">Analitis · Maks 90 dtk</span>
+                </button>
+              </div>
+
+              {/* Primary CTAs */}
+              <div className="mt-4 flex w-full max-w-[540px] flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => startRankedMatch()}
+                  className="btn-3d-lime flex h-15 flex-[1.65] items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] px-6 text-lg font-extrabold text-[#09112b] cursor-pointer"
+                >
+                  Lawan Acak
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFriendModal(true)}
+                  className="flex h-15 flex-[1.1] items-center justify-center gap-2 rounded-2xl border-2 border-[#fffdf8]/85 bg-transparent px-5 text-base font-bold text-[#fffdf8] transition-colors hover:bg-[#fffdf8]/10 cursor-pointer"
+                >
+                  Lawan Teman
+                </button>
+              </div>
+
+              {/* Compact meta line */}
+              <div className="mt-4 flex items-center justify-center text-xs text-[#dce5ff]/75">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[#5fd38a]" />
+                  {INSTANSI_LIST.length} instansi aktif
+                </span>
+              </div>
+            </section>
+
+            {/* Right Sidebar Rail (clean light translucent cards matching Photo 3) */}
+            <aside className="space-y-3.5">
+              {/* Top 5 Instansi */}
+              <div className="rounded-2xl border border-[#dce5ff]/18 bg-[#0a1438]/55 p-4 backdrop-blur-sm">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-sm font-bold text-[#fffdf8]">Peringkat Instansi</h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("peringkat")}
+                    className="text-xs font-semibold text-[#d6ff43] hover:underline cursor-pointer"
+                  >
+                    Lihat semua
+                  </button>
+                </div>
+
+                <ul className="mt-2.5 space-y-0.5">
+                  {rankedInstansi.slice(0, 5).map((item) => {
+                    const isMine = item.code === state.instansiCode;
+                    return (
+                      <li key={item.code}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInstansiDetail(item.code)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                            isMine ? "bg-[#dce5ff]/12" : "hover:bg-[#dce5ff]/8"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="w-4 text-center font-semibold text-[#dce5ff]/55 tabular-nums">
+                              {item.rank}
+                            </span>
+                            <InstansiBadge instansi={item} size="xs" />
+                            <span className="truncate font-semibold text-[#fffdf8]">
+                              {item.shortName}
+                            </span>
+                          </div>
+                          <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+
+                  {playerInstansiRank.rank > 5 && (
+                    <>
+                      <li className="border-t border-dashed border-[#dce5ff]/25 my-1.5" />
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInstansiDetail(playerInstansiRank.code)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs cursor-pointer"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="w-4 text-center font-semibold text-[#d6ff43] tabular-nums">
+                              {playerInstansiRank.rank}
+                            </span>
+                            <InstansiBadge instansi={playerInstansiRank} size="xs" />
+                            <span className="truncate font-bold text-[#fffdf8]">
+                              {playerInstansiRank.shortName}
+                            </span>
+                          </div>
+                          <span className="font-bold text-[#d6ff43] tabular-nums">
+                            {playerInstansiRank.elo}
+                          </span>
+                        </button>
+                      </li>
+                    </>
+                  )}
+                </ul>
+              </div>
+
+              {/* Today's Challenge */}
+              <div className="rounded-2xl border border-[#dce5ff]/18 bg-[#0a1438]/55 p-4 backdrop-blur-sm">
+                <h2 className="text-sm font-bold text-[#fffdf8]">Tantangan Hari Ini</h2>
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-2 font-medium text-[#dce5ff]/90">
+                    <Trophy className="h-4 w-4 text-[#d6ff43]" />
+                    Menang 2x beruntun
+                  </span>
+                  <span className="font-bold text-[#d6ff43] tabular-nums">
+                    {state.daily.winTwoStreakDone ? "2/2" : `${Math.min(2, state.daily.winStreakToday)}/2`}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#dce5ff]/15">
+                  <div
+                    className="h-full rounded-full bg-[#d6ff43] transition-all"
+                    style={{
+                      width: `${state.daily.winTwoStreakDone ? 100 : Math.min(100, state.daily.winStreakToday * 50)}%`,
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("tantangan")}
+                  className="mt-2.5 text-xs font-semibold text-[#d6ff43] hover:underline cursor-pointer"
+                >
+                  Lihat semua tantangan
+                </button>
+              </div>
+
+              {/* Your Stats */}
+              <div className="rounded-2xl border border-[#dce5ff]/18 bg-[#0a1438]/55 p-4 backdrop-blur-sm">
+                <h2 className="text-sm font-bold text-[#fffdf8]">Statistik Kamu</h2>
+                <div className="mt-2.5 grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-xl font-black text-[#fffdf8] tabular-nums leading-tight">{winRate}</p>
+                    <p className="text-[11px] text-[#dce5ff]/60">Win rate</p>
+                  </div>
+                  <div>
+                    <p className="text-xl font-black text-[#d6ff43] tabular-nums leading-tight">{state.currentStreak}</p>
+                    <p className="text-[11px] text-[#dce5ff]/60">Win streak</p>
+                  </div>
+                  <div>
+                    <p className="text-xl font-black text-[#fffdf8] tabular-nums leading-tight">{state.gamesPlayed}</p>
+                    <p className="text-[11px] text-[#dce5ff]/60">Total duel</p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-black text-[#d6ff43] leading-tight pt-1">{tierInfo.name}</p>
+                    <p className="text-[11px] text-[#dce5ff]/60">Tier Elo</p>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {/* ---------------- LOBBY: TAB PERINGKAT ---------------- */}
+        {phase === "lobby" && activeTab === "peringkat" && (
+          <section className="space-y-5 animate-fade-up">
+            <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-extrabold text-[#fffdf8] sm:text-3xl">
+                    Peringkat Kementerian &amp; Lembaga
+                  </h1>
+                  <p className="mt-1 text-sm text-[#dce5ff]/75">
+                    {INSTANSI_LIST.length} instansi pusat SSCASN · Klik instansi untuk melihat detail &amp; Head-to-Head.
+                  </p>
+                </div>
+                <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                  {(
+                    [
+                      ["musim", "Musim"],
+                      ["minggu", "Minggu ini"],
+                      ["alltime", "Sepanjang masa"],
+                    ] as const
+                  ).map(([p, label]) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setRankPeriod(p)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        rankPeriod === p
+                          ? "bg-[#d6ff43] text-[#09112b]"
+                          : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Top 3 Podium Cards */}
+              <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {rankedInstansi.slice(0, 3).map((item, idx) => {
+                  const accent =
+                    idx === 0
+                      ? "border-[#d6ff43] bg-[#162456]"
+                      : "border-[#243980] bg-[#0b1536]";
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => setSelectedInstansiDetail(item.code)}
+                      className={`flex flex-col items-center rounded-2xl border p-5 text-center transition-transform hover:-translate-y-0.5 cursor-pointer ${accent}`}
+                    >
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                          idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
+                        }`}
+                      >
+                        #{item.rank}
+                      </span>
+                      <div className="mt-3">
+                        <InstansiBadge instansi={item} size="md" />
+                      </div>
+                      <p className="mt-3 text-sm font-extrabold text-[#fffdf8]">{item.shortName}</p>
+                      <p className="mt-1 text-2xl font-black text-[#d6ff43] tabular-nums">{item.elo}</p>
+                      <p className="mt-0.5 text-[11px] text-[#dce5ff]/65 tabular-nums">
+                        {item.matches} duel · {item.acc}% benar
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* User's instansi callout */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#d6ff43]/40 bg-[#162456]/70 px-4 py-3 text-xs">
+                <span className="flex items-center gap-2 font-semibold text-[#fffdf8]">
+                  <InstansiBadge instansi={playerInstansiRank} size="xs" />
+                  <span>
+                    <strong className="text-[#d6ff43]">{playerInstansiRank.shortName}</strong> ada di
+                    peringkat <strong>#{playerInstansiRank.rank}</strong> dari {INSTANSI_LIST.length} instansi.
+                  </span>
+                </span>
+                <span className="font-black text-[#d6ff43] tabular-nums">
+                  {playerInstansiRank.elo} Elo · {playerInstansiRank.acc}% benar
+                </span>
+              </div>
+
+              {/* Filters */}
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#dce5ff]/50" />
+                  <input
+                    value={rankSearch}
+                    onChange={(e) => setRankSearch(e.target.value)}
+                    placeholder="Cari kementerian atau lembaga..."
+                    className="w-full rounded-xl border border-[#243980] bg-[#0b1536] py-2.5 pl-10 pr-4 text-sm text-[#fffdf8] placeholder:text-[#dce5ff]/45 focus:border-[#d6ff43] focus:outline-none"
+                  />
+                </div>
+                <div className="flex gap-1.5 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                  {(["Semua", "Kementerian", "Lembaga"] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setRankGroupFilter(g)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                        rankGroupFilter === g
+                          ? "bg-[#2143d8] text-[#fffdf8]"
+                          : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Full List */}
+              <div className="mt-4 overflow-hidden rounded-2xl border border-[#243980] divide-y divide-[#243980]/60">
+                {filteredLeaderboard.map((item) => {
+                  const isMine = item.code === state.instansiCode;
+                  return (
+                    <div
+                      key={item.code}
+                      onClick={() => setSelectedInstansiDetail(item.code)}
+                      className={`flex items-center justify-between gap-3 px-4 py-3 cursor-pointer ${
+                        isMine ? "bg-[#162456]" : "bg-[#0b1536]/60 hover:bg-[#101b42]"
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className={`w-7 text-center text-sm font-extrabold tabular-nums ${
+                            item.rank <= 3 ? "text-[#d6ff43]" : "text-[#dce5ff]/60"
+                          }`}
+                        >
+                          {item.rank}
+                        </span>
+                        <InstansiBadge instansi={item} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-[#fffdf8]">
+                            {item.shortName}
+                            {isMine && (
+                              <span className="ml-2 rounded-full bg-[#d6ff43] px-2 py-0.5 text-[10px] font-black text-[#09112b]">
+                                Tim Kamu
+                              </span>
+                            )}
+                          </p>
+                          <p className="truncate text-xs text-[#dce5ff]/65">
+                            {item.matches} duel · {item.acc}% benar · {item.group}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-sm font-extrabold text-[#d6ff43] tabular-nums">
+                        {item.elo}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ---------------- LOBBY: TAB TANTANGAN & PENCAPAIAN ---------------- */}
+        {phase === "lobby" && activeTab === "tantangan" && (
+          <section className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8 animate-fade-up">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-extrabold text-[#fffdf8] sm:text-3xl">
+                  Tantangan &amp; Pencapaian
+                </h1>
+                <p className="mt-1 text-xs text-[#dce5ff]/70">
+                  Reset tantangan harian dalam <strong>{getTimeUntilMidnightText()}</strong>.
+                </p>
+              </div>
+              <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                {(
+                  [
+                    ["tantangan", "Tantangan"],
+                    ["pencapaian", `Pencapaian (${state.achievements.length}/${ACHIEVEMENTS.length})`],
+                  ] as const
+                ).map(([st, label]) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setChallengeSubTab(st)}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                      challengeSubTab === st
+                        ? "bg-[#d6ff43] text-[#09112b]"
+                        : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {challengeSubTab === "tantangan" ? (
+              <div className="mt-6 space-y-5">
+                <div>
+                  <h2 className="mb-3 text-sm font-bold text-[#d6ff43]">Hari Ini</h2>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    {[
+                      {
+                        title: "Menang 2x Beruntun",
+                        desc: "Raih 2 kemenangan berturut-turut hari ini.",
+                        done: state.daily.winTwoStreakDone,
+                        progress: `${Math.min(2, state.daily.winStreakToday)}/2`,
+                        pct: state.daily.winTwoStreakDone
+                          ? 100
+                          : Math.min(100, state.daily.winStreakToday * 50),
+                      },
+                      {
+                        title: "Uji Nyali HOTS",
+                        desc: "Selesaikan minimal 1 duel format HOTS (90 dtk/soal).",
+                        done: state.daily.hotsDone,
+                        progress: state.daily.hotsDone ? "1/1" : "0/1",
+                        pct: state.daily.hotsDone ? 100 : 0,
+                      },
+                      {
+                        title: "Skor Tajam ≥ 4/5",
+                        desc: "Jawab benar minimal 4 dari 5 soal dalam 1 duel.",
+                        done: state.daily.fourOfFiveDone,
+                        progress: state.daily.fourOfFiveDone ? "Selesai" : "Belum",
+                        pct: state.daily.fourOfFiveDone ? 100 : 0,
+                      },
+                    ].map((ch) => (
+                      <div
+                        key={ch.title}
+                        className={`rounded-2xl border p-5 ${
+                          ch.done ? "border-[#d6ff43]/60 bg-[#162456]" : "border-[#243980] bg-[#0b1536]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-base font-bold text-[#fffdf8]">{ch.title}</h3>
+                          {ch.done ? (
+                            <CheckCircle2 className="h-5 w-5 shrink-0 text-[#d6ff43]" />
+                          ) : (
+                            <Award className="h-5 w-5 shrink-0 text-[#dce5ff]/40" />
+                          )}
+                        </div>
+                        <p className="mt-2 text-xs text-[#dce5ff]/75">{ch.desc}</p>
+                        <div className="mt-4 flex items-center justify-between text-xs font-bold">
+                          <span className={ch.done ? "text-[#d6ff43]" : "text-[#dce5ff]/70"}>
+                            {ch.done ? "Tercapai" : "Berjalan"}
+                          </span>
+                          <span className="text-[#d6ff43] tabular-nums">{ch.progress}</span>
+                        </div>
+                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#101b42]">
+                          <div
+                            className="h-full rounded-full bg-[#d6ff43] transition-all"
+                            style={{ width: `${ch.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="mb-3 text-sm font-bold text-[#dce5ff]">Minggu Ini</h2>
+                  <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-5">
+                    <div className="flex items-center justify-between text-sm">
+                      <div>
+                        <p className="font-bold text-[#fffdf8]">Jawab 100 soal benar</p>
+                        <p className="text-xs text-[#dce5ff]/65">Reset setiap hari Senin</p>
+                      </div>
+                      <span className="text-lg font-black text-[#d6ff43] tabular-nums">
+                        {Math.min(100, state.weekly.rightAnswers)}/100
+                      </span>
+                    </div>
+                    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#162456]">
+                      <div
+                        className="h-full rounded-full bg-[#d6ff43] transition-all"
+                        style={{ width: `${Math.min(100, state.weekly.rightAnswers)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {ACHIEVEMENTS.map((ach) => {
+                  const unlocked = state.achievements.includes(ach.id);
+                  return (
+                    <div
+                      key={ach.id}
+                      className={`flex items-start gap-3 rounded-2xl border p-4 ${
+                        unlocked
+                          ? "border-[#d6ff43]/60 bg-[#162456]"
+                          : "border-[#243980]/70 bg-[#0b1536]/60 opacity-65"
+                      }`}
+                    >
+                      <span className="text-2xl">{ach.icon}</span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#fffdf8]">{ach.title}</p>
+                        <p className="mt-0.5 text-xs text-[#dce5ff]/70">{ach.desc}</p>
+                        <span
+                          className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            unlocked
+                              ? "bg-[#d6ff43] text-[#09112b]"
+                              : "bg-[#243980]/70 text-[#dce5ff]/70"
+                          }`}
+                        >
+                          {unlocked ? "Diraih" : "Belum"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ---------------- LOBBY: TAB STATISTIK / KAMU ---------------- */}
+        {phase === "lobby" && activeTab === "statistik" && (
+          <section className="space-y-5 animate-fade-up">
+            <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <InstansiBadge instansi={playerInstansi} size="md" />
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-[#fffdf8]">{state.nickname}</h1>
+                    <p className="text-sm text-[#dce5ff]/75">
+                      Membela <strong className="text-[#fffdf8]">{playerInstansi.name}</strong> · #{playerInstansiRank.rank}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowInstansiModal(true)}
+                  className="rounded-xl border border-[#243980] bg-[#162456] px-4 py-2 text-xs font-bold text-[#fffdf8] hover:border-[#d6ff43] cursor-pointer"
+                >
+                  Ganti Instansi / Nama
+                </button>
+              </div>
+
+              {/* Tier progress bar */}
+              <div className="mt-5 rounded-2xl border border-[#243980] bg-[#0b1536] p-4">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-[#d6ff43]">
+                    Tier {tierInfo.name} · {state.elo} Elo
+                  </span>
+                  <span className="text-[#dce5ff]/75">
+                    {tierInfo.nextTierName
+                      ? `${tierInfo.pointsToNext} poin lagi ke ${tierInfo.nextTierName}`
+                      : "Tier Tertinggi!"}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#162456]">
+                  <div
+                    className="h-full rounded-full bg-[#d6ff43] transition-all"
+                    style={{ width: `${tierInfo.progressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  ["Elo", String(state.elo), true],
+                  ["Total Duel", String(state.gamesPlayed), false],
+                  ["Win Rate", winRate, true],
+                  ["Akurasi Benar", overallAcc, false],
+                ].map(([label, val, accent]) => (
+                  <div key={label as string} className="rounded-2xl border border-[#243980]/70 bg-[#0b1536] p-4 text-center">
+                    <p className="text-xs text-[#dce5ff]/65">{label}</p>
+                    <p className={`mt-1 text-2xl font-extrabold tabular-nums ${accent ? "text-[#d6ff43]" : "text-[#fffdf8]"}`}>
+                      {val}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Riwayat Duel Terakhir</h2>
+              {state.history.length === 0 ? (
+                <p className="mt-4 rounded-2xl border border-dashed border-[#243980] bg-[#0b1536] p-6 text-center text-sm text-[#dce5ff]/65">
+                  Belum ada riwayat pertandingan. Mulai duel pertamamu dari tab Main!
+                </p>
+              ) : (
+                <div className="mt-4 space-y-2">
+                  {state.history.map((m) => {
+                    const oppInst = getInstansi(m.opponentInstansi);
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#243980]/70 bg-[#0b1536] px-4 py-3 text-sm"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`w-16 rounded-lg py-1 text-center text-[11px] font-black uppercase ${
+                              m.outcome === "win"
+                                ? "bg-[#d6ff43] text-[#09112b]"
+                                : m.outcome === "loss"
+                                ? "bg-[#e43d2f]/20 text-[#ff8b80]"
+                                : "bg-[#243980] text-[#dce5ff]"
+                            }`}
+                          >
+                            {m.outcome === "win" ? "Menang" : m.outcome === "loss" ? "Kalah" : "Seri"}
+                          </span>
+                          <InstansiBadge instansi={oppInst} size="xs" />
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-[#fffdf8]">
+                              vs {m.opponentName} ({oppInst.shortName})
+                            </p>
+                            <p className="text-[11px] text-[#dce5ff]/65">
+                              {m.difficulty === "hots" ? "HOTS 90s" : "Standard 40s"} ·{" "}
+                              {m.isRanked ? "Ranked" : "Unranked"} · {formatSeconds(m.playerTimeMs)}
+                              {m.forfeited ? " · Keluar awal" : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4 tabular-nums">
+                          <span className="font-extrabold text-[#fffdf8]">
+                            {m.playerScore} – {m.opponentScore}
+                          </span>
+                          {m.isRanked ? (
+                            <span
+                              className={`min-w-[46px] text-right font-extrabold ${
+                                m.eloDelta > 0
+                                  ? "text-[#d6ff43]"
+                                  : m.eloDelta < 0
+                                  ? "text-[#ff8b80]"
+                                  : "text-[#dce5ff]"
+                              }`}
+                            >
+                              {formatSigned(m.eloDelta)}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-[#dce5ff]/55">Teman</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ---------------- MATCHMAKING REVEAL ---------------- */}
+        {phase === "matching" && opponent && (
+          <section className="mx-auto max-w-2xl rounded-3xl border border-[#243980] bg-[#101b42]/95 p-8 text-center shadow-[0_24px_60px_rgba(4,9,26,0.6)] animate-fade-up">
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#162456] px-4 py-1.5 text-xs font-bold text-[#d6ff43]">
+              <Swords className="h-3.5 w-3.5" />
+              {isRankedMatch ? "Lawan ditemukan!" : "Siap tanding!"}
+            </span>
+            <h2 className="mt-4 text-2xl font-extrabold text-[#fffdf8]">
+              {matchDifficulty === "hots" ? "Mode HOTS · 90 detik/soal" : "Mode Standard · 45 detik/soal"}
+            </h2>
+            <p className="mt-1 text-sm text-[#dce5ff]/75">
+              Topik: {DUEL_TOPICS.find((t) => t.id === matchTopic)?.label ?? matchTopic} · 5 Soal
+            </p>
+
+            <div className="mt-8 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+              <div className="flex flex-col items-center">
+                <InstansiBadge instansi={playerInstansi} size="lg" />
+                <p className="mt-3 text-sm font-extrabold text-[#fffdf8]">{playerInstansi.shortName}</p>
+                <p className="text-xs text-[#dce5ff]/75">{state.nickname}</p>
+                {isRankedMatch && (
+                  <span className="mt-1 rounded-full bg-[#162456] px-2.5 py-0.5 text-[11px] font-bold text-[#d6ff43] tabular-nums">
+                    {state.elo} Elo
+                  </span>
+                )}
+              </div>
+
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-[#e43d2f]/60 bg-[#e43d2f]/15 text-sm font-black text-[#ff7a6e]">
+                vs
+              </span>
+
+              <div className="flex flex-col items-center">
+                <InstansiBadge instansi={opponent.instansi} size="lg" />
+                <p className="mt-3 text-sm font-extrabold text-[#fffdf8]">
+                  {opponent.instansi.shortName}
+                </p>
+                <p className="text-xs text-[#dce5ff]/75">{opponent.nickname}</p>
+                {isRankedMatch && (
+                  <span className="mt-1 rounded-full bg-[#162456] px-2.5 py-0.5 text-[11px] font-bold text-[#d6ff43] tabular-nums">
+                    {opponent.elo} Elo
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <p className="mt-8 text-xs font-medium text-[#dce5ff]/60">
+              {isRankedMatch
+                ? "Fair play aktif: jangan pindah tab saat soal berlangsung."
+                : "Pertandingan Unranked tidak mengubah Elo."}
+            </p>
+          </section>
+        )}
+
+        {/* ---------------- ARENA DUEL (NO-SCROLL 100dvh, PHOTO 1 LAYOUT) ---------------- */}
+        {phase === "playing" && currentQuestion && opponent && (
+          <div className="flex flex-1 flex-col justify-between min-h-0 gap-2 animate-fade-up">
+            {/* TOP: Compact Score & Pips Header */}
+            <div className="shrink-0 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5 pt-1">
+              {/* Player Side */}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <InstansiBadge instansi={playerInstansi} size="sm" />
+                  {playerPick && roundStage === "active" && (
+                    <span className="animate-pop-in absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-[#112054] bg-[#5fd38a] text-[8px] font-black text-[#09112b]">
+                      ✓
+                    </span>
+                  )}
+                  {playerBubble && (
+                    <span
+                      key={playerBubble.id}
+                      className="animate-pop-in absolute left-0 top-11 z-20 whitespace-nowrap rounded-xl border border-[#d6ff43]/60 bg-[#0b1536] px-2.5 py-1 text-[11px] font-bold text-[#d6ff43] shadow-lg"
+                    >
+                      {playerBubble.text}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-[#fffdf8]">Kamu</p>
+                  <div className="mt-1 flex items-center gap-1">
+                    {Array.from({ length: questions.length }).map((_, i) => {
+                      const rec = records[i];
+                      const cls = !rec
+                        ? i === currentIdx && playerPick
+                          ? "bg-[#5fd38a]"
+                          : "bg-transparent border-[1.5px] border-[#fffdf8]/50"
+                        : rec.isCorrect
+                        ? rec.playerFast
+                          ? "bg-[#d6ff43] ring-2 ring-[#fffdf8]/75"
+                          : "bg-[#d6ff43]"
+                        : "bg-[#e43d2f]";
+                      return <span key={i} className={`h-2.5 w-2.5 rounded-full ${cls}`} />;
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Center Live Total Points */}
+              <div className="flex flex-col items-center text-center">
+                <div className="text-2xl font-black tracking-tight text-[#fffdf8] tabular-nums sm:text-4xl leading-none">
+                  <span>{playerLivePoints}</span>
+                  <span className="mx-1.5 text-[#dce5ff]/45">–</span>
+                  <span>{oppLivePoints}</span>
+                </div>
+                <span className="mt-0.5 text-[10px] font-semibold text-[#dce5ff]/65">poin</span>
+                <span className="mt-0.5 text-[11px] font-bold text-[#dce5ff]/90">
+                  Soal {currentIdx + 1} dari {questions.length}
+                </span>
+              </div>
+
+              {/* Opponent Side */}
+              <div className="flex items-center justify-end gap-2.5 min-w-0 text-right">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-[#fffdf8]">{opponent.nickname}</p>
+                  <div className="mt-1 flex items-center justify-end gap-1">
+                    {Array.from({ length: questions.length }).map((_, i) => {
+                      const rec = records[i];
+                      const cls = !rec
+                        ? i === currentIdx && oppPick
+                          ? "bg-[#5fd38a]"
+                          : "bg-transparent border-[1.5px] border-[#fffdf8]/50"
+                        : rec.oppCorrect
+                        ? "bg-[#fffdf8]"
+                        : "bg-[#e43d2f]";
+                      return <span key={i} className={`h-2.5 w-2.5 rounded-full ${cls}`} />;
+                    })}
+                  </div>
+                  <p className="mt-0.5 flex items-center justify-end gap-1 text-[10px] font-semibold">
+                    {oppPick ? (
+                      <span className="text-[#5fd38a]">✓ Sudah menjawab</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[#dce5ff]/65">
+                        Berpikir
+                        <span className="inline-flex gap-0.5 ml-0.5">
+                          <span className="thinking-dot" />
+                          <span className="thinking-dot" />
+                          <span className="thinking-dot" />
+                        </span>
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="relative shrink-0">
+                  <InstansiBadge instansi={opponent.instansi} size="sm" />
+                  {oppPick && (
+                    <span className="animate-pop-in absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-[#112054] bg-[#5fd38a] text-[8px] font-black text-[#09112b]">
+                      ✓
+                    </span>
+                  )}
+                  {oppBubble && (
+                    <span
+                      key={oppBubble.id}
+                      className="animate-pop-in absolute right-0 top-11 z-20 whitespace-nowrap rounded-xl border border-[#60a5fa]/60 bg-[#0b1536] px-2.5 py-1 text-[11px] font-bold text-[#dce5ff] shadow-lg"
+                    >
+                      {oppBubble.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* MIDDLE: Centered Question, Table, Sequence, or Figural Stimulus */}
+            <div
+              className={`select-none flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-2 py-1 ${
+                darkCards
+                  ? "text-[#fffdf8]"
+                  : "my-1 rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-4 text-[#10100f] shadow-lg"
+              }`}
+            >
+              <div className="my-auto flex w-full flex-col items-center">
+              <div className="mx-auto w-full max-w-2xl text-center text-lg font-bold leading-relaxed sm:text-xl">
+                <MathText text={currentQuestion.prompt} tone={darkCards ? "dark" : "light"} />
+              </div>
+
+              {/* Sequence (Pola Angka) */}
+              {currentQuestion.sequence && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  {currentQuestion.sequence.map((val, idx) => (
+                    <span
+                      key={idx}
+                      className={`min-w-[48px] rounded-xl border px-3 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
+                        val === "?"
+                          ? "border-[#d6ff43] bg-[#d6ff43]/20 text-[#d6ff43]"
+                          : darkCards
+                          ? "border-[#dce5ff]/40 bg-[#0a1438]/75 text-[#fffdf8]"
+                          : "border-slate-300 bg-slate-50 text-slate-950"
+                      }`}
+                    >
+                      {val}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Table (Pola Angka Matriks) */}
+              {currentQuestion.table && (
+                <div className="mt-3 flex w-full justify-center overflow-x-auto">
+                  <table className="mx-auto border-collapse border border-[#dce5ff]/45 text-center">
+                    {currentQuestion.table.headers && (
+                      <thead>
+                        <tr>
+                          {currentQuestion.table.headers.map((h, i) => (
+                            <th
+                              key={i}
+                              className={`border px-3.5 py-1.5 text-xs font-bold ${
+                                darkCards
+                                  ? "border-[#dce5ff]/45 bg-[#1b2f73] text-[#d6ff43]"
+                                  : "border-slate-400 bg-[#dce5ff] text-[#2143d8]"
+                              }`}
+                            >
+                              {h}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                    )}
+                    <tbody>
+                      {currentQuestion.table.rows.map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((cell, cIdx) => {
+                            const isAsk = cell.trim() === "?";
+                            return (
+                              <td
+                                key={cIdx}
+                                className={`min-w-[50px] border px-4 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
+                                  isAsk
+                                    ? darkCards
+                                      ? "border-[#d6ff43]/70 bg-[#d6ff43]/20 text-[#d6ff43]"
+                                      : "border-slate-400 bg-[#d6ff43]/45 text-slate-950"
+                                    : darkCards
+                                    ? "border-[#dce5ff]/45 bg-[#0a1438]/75 text-[#fffdf8]"
+                                    : "border-slate-400 bg-slate-50 text-slate-950"
+                                }`}
+                              >
+                                {cell}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Figural Stimulus (compact, unclipped, light inner surface) */}
+              {currentQuestion.figuralStimulus && (
+                <div className="mt-2.5 flex shrink-0 justify-center rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-2 sm:p-2.5 shadow-sm">
+                  <FiguralStimulusView stimulus={currentQuestion.figuralStimulus} compact />
+                </div>
+              )}
+              </div>
+            </div>
+
+            {/* BOTTOM: Timer Bar ABOVE Options + 2×2 Grid + Quick Reactions (matching Photo 1) */}
+            <div className="relative mx-auto w-full max-w-[640px] shrink-0 pb-1">
+              {/* Inline reserved status slot directly above timer (zero layout shift) */}
+              <div className="mb-1.5 flex min-h-[24px] items-center justify-center gap-2 text-xs font-semibold text-[#dce5ff]">
+                {roundStage === "active" && playerPick && !oppPick && (
+                  playerPick.tabLeft ? (
+                    <span className="text-[#ff8b80]">
+                      Pindah tab terdeteksi (salah) · Menunggu <strong>{opponent.nickname}</strong>
+                    </span>
+                  ) : (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#5fd38a]" />
+                      <span>
+                        Terkunci · Menunggu <strong>{opponent.nickname}</strong>
+                      </span>
+                      <span className="inline-flex gap-0.5 ml-0.5">
+                        <span className="thinking-dot" />
+                        <span className="thinking-dot" />
+                        <span className="thinking-dot" />
+                      </span>
+                    </>
+                  )
+                )}
+
+                {roundStage === "active" && !playerPick && oppPick && (
+                  <span className="inline-flex items-center gap-1.5 text-[#5fd38a] animate-pop-in">
+                    <span className="h-2 w-2 rounded-full bg-[#5fd38a]" />
+                    <span>
+                      <strong>{opponent.nickname}</strong> sudah menjawab
+                    </span>
+                  </span>
+                )}
+
+                {roundStage === "revealing" && lastRoundRecord && (
+                  <div className="flex items-center justify-center gap-3 text-[#dce5ff]/90">
+                    <span className="font-bold tabular-nums">
+                      {lastRoundRecord.tabLeft
+                        ? "Pindah tab · +0 poin"
+                        : lastRoundRecord.timedOut
+                        ? "Waktu habis · +0 poin"
+                        : lastRoundRecord.isCorrect
+                        ? `+${lastRoundRecord.playerPoints} poin (${lastRoundRecord.playerBase} + ${lastRoundRecord.playerSpeedBonus} cepat)`
+                        : "Kurang tepat · +0 poin"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={advanceAfterReveal}
+                      className="rounded-full bg-[#d6ff43]/20 px-2.5 py-0.5 font-bold text-[#d6ff43] hover:bg-[#d6ff43]/30 cursor-pointer"
+                    >
+                      {currentIdx + 1 >= questions.length ? "Hasil →" : "Lanjut →"}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Timer bar right above options (exact Photo 1 placement) */}
+              <div className="mb-2.5 flex items-center gap-3">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#fffdf8]/18">
+                  <div
+                    className={`timer-bar-live h-full origin-left rounded-full transition-transform duration-100 ease-linear ${
+                      timerDanger && roundStage === "active" ? "bg-[#e43d2f]" : "bg-[#fffdf8]"
+                    }`}
+                    style={{ transform: `scaleX(${timerPct / 100})` }}
+                  />
+                </div>
+                <span
+                  className={`min-w-[26px] text-right font-mono text-sm font-black tabular-nums ${
+                    timerDanger && roundStage === "active" ? "text-[#ff7a6e]" : "text-[#fffdf8]"
+                  }`}
+                >
+                  {Math.ceil(remainingMs / 1000)}
+                </span>
+              </div>
+
+              {/* Options Grid (4 options A-D) */}
+              {currentQuestion.figuralOptions ? (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {currentQuestion.figuralOptions.map((opt) => {
+                    const isPlayerPicked = playerPick?.key === opt.key;
+                    const isOppPicked = roundStage === "revealing" && oppPick?.chosenKey === opt.key;
+                    const isCorrect = opt.key === currentQuestion.correctKey;
+
+                    let ring = isPlayerPicked
+                      ? "border-[#d6ff43] ring-4 ring-[#d6ff43]/40"
+                      : "border-[#cbd5e1] hover:border-[#d6ff43]";
+                    if (roundStage === "revealing") {
+                      if (isCorrect) ring = "border-[#d6ff43] ring-4 ring-[#d6ff43]/55";
+                      else if (isPlayerPicked) ring = "border-[#e43d2f] ring-4 ring-[#e43d2f]/40";
+                      else ring = "border-[#cbd5e1] opacity-55";
+                    }
+
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={!!playerPick || roundStage === "revealing"}
+                        onClick={() => handleSelectAnswer(opt.key)}
+                        className={`relative overflow-visible flex min-h-[82px] items-center justify-center rounded-xl border-2 bg-[#fffdf8] px-2 py-2 text-[#10100f] transition-all cursor-pointer disabled:cursor-default ${ring}`}
+                      >
+                        {roundStage === "revealing" && lastRoundRecord && (isPlayerPicked || isOppPicked) && (
+                          <div
+                            className={`animate-pop-in absolute -top-3 right-1.5 z-10 flex items-center gap-1 rounded-full border-2 bg-[#09112b] px-2 py-0.5 text-[10px] font-black shadow-lg ${
+                              isCorrect ? "border-[#d6ff43] text-[#d6ff43]" : "border-[#e43d2f] text-[#ff8b80]"
+                            }`}
+                          >
+                            {isPlayerPicked && (
+                              <span className="inline-flex items-center gap-1">
+                                <InstansiBadge instansi={playerInstansi} size="xs" className="!h-4 !w-4 !p-0" />
+                                {isCorrect ? `+${lastRoundRecord.playerPoints}` : "0"}
+                              </span>
+                            )}
+                            {isOppPicked && (
+                              <span className="inline-flex items-center gap-1">
+                                <InstansiBadge instansi={opponent.instansi} size="xs" className="!h-4 !w-4 !p-0" />
+                                {isCorrect ? `+${lastRoundRecord.oppPoints}` : "0"}
+                              </span>
+                            )}
+                            <span>{isCorrect ? "✓" : "✕"}</span>
+                          </div>
+                        )}
+                        <span className="absolute left-1.5 top-1.5 rounded bg-[#112054] px-1.5 py-0.5 text-[10px] font-black leading-none text-[#d6ff43]">
+                          {opt.key}
+                        </span>
+                        <div className="h-16 w-16 sm:h-[68px] sm:w-[68px]">
+                          <FiguralTileSvg spec={opt.spec} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {currentQuestion.options.map((opt) => {
+                    const isPlayerPicked = playerPick?.key === opt.key;
+                    const isOppPicked = roundStage === "revealing" && oppPick?.chosenKey === opt.key;
+                    const isCorrect = opt.key === currentQuestion.correctKey;
+
+                    let style = darkCards
+                      ? "border-[#fffdf8]/45 bg-[#081233]/40 text-[#fffdf8] hover:border-[#d6ff43] hover:bg-[#162866]/70"
+                      : "border-[#dce5ff]/70 bg-[#fffdf8] text-[#10100f] hover:border-[#d6ff43] hover:bg-[#eef2ff]";
+
+                    if (roundStage === "active" && isPlayerPicked) {
+                      style =
+                        "border-[#d6ff43] bg-[#162866] text-[#fffdf8] ring-2 ring-[#d6ff43]/40";
+                    } else if (roundStage === "active" && playerPick && !isPlayerPicked) {
+                      style = darkCards
+                        ? "border-[#fffdf8]/20 bg-[#081233]/25 text-[#dce5ff]/45"
+                        : "border-slate-300 bg-slate-100 text-slate-400";
+                    } else if (roundStage === "revealing") {
+                      if (isCorrect) {
+                        style =
+                          "border-[#d6ff43] bg-[#d6ff43] text-[#09112b] shadow-[0_6px_22px_rgba(214,255,67,0.3)]";
+                      } else if (isPlayerPicked) {
+                        style =
+                          "border-[#e43d2f] bg-[#e43d2f]/20 text-[#ffd2cd] line-through";
+                      } else {
+                        style = darkCards
+                          ? "border-[#fffdf8]/20 bg-[#081233]/25 text-[#dce5ff]/45"
+                          : "border-slate-300 bg-slate-100 text-slate-400";
+                      }
+                    }
+
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={!!playerPick || roundStage === "revealing"}
+                        onClick={() => handleSelectAnswer(opt.key)}
+                        className={`relative overflow-visible flex min-h-[52px] items-center rounded-xl border-[1.5px] px-4 py-2.5 text-left text-sm sm:text-base font-bold transition-all cursor-pointer disabled:cursor-default ${style}`}
+                      >
+                        {/* Floating capsule point pill on top-right edge (matching Photo 1) */}
+                        {roundStage === "revealing" && lastRoundRecord && (isPlayerPicked || isOppPicked) && (
+                          <div
+                            className={`animate-pop-in absolute -top-3.5 right-3 z-10 flex items-center gap-2 rounded-full border-2 bg-[#09112b] px-2.5 py-0.5 text-xs font-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] ${
+                              isCorrect ? "border-[#d6ff43] text-[#d6ff43]" : "border-[#e43d2f] text-[#ff8b80]"
+                            }`}
+                          >
+                            {isPlayerPicked && (
+                              <span className="inline-flex items-center gap-1 text-[#fffdf8]">
+                                <InstansiBadge instansi={playerInstansi} size="xs" className="!h-4.5 !w-4.5 !p-0" />
+                                <span className={isCorrect ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                                  {isCorrect ? `+${lastRoundRecord.playerPoints}` : "0"}
+                                </span>
+                              </span>
+                            )}
+                            {isPlayerPicked && isOppPicked && (
+                              <span className="h-3 w-px bg-[#dce5ff]/25" />
+                            )}
+                            {isOppPicked && (
+                              <span className="inline-flex items-center gap-1 text-[#fffdf8]">
+                                <InstansiBadge instansi={opponent.instansi} size="xs" className="!h-4.5 !w-4.5 !p-0" />
+                                <span className={isCorrect ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                                  {isCorrect ? `+${lastRoundRecord.oppPoints}` : "0"}
+                                </span>
+                              </span>
+                            )}
+                            <span className="ml-0.5">{isCorrect ? "✓" : "✕"}</span>
+                          </div>
+                        )}
+
+                        <span className="flex-1 leading-snug">
+                          <MathText text={opt.label} tone={darkCards ? "dark" : "light"} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Quick Reactions row tucked cleanly underneath */}
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                {QUICK_REACTIONS.map((label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={state.prefs.muteReactions}
+                    onClick={() => sendPlayerReaction(label)}
+                    className="rounded-full border border-[#fffdf8]/30 bg-transparent px-3 py-1 text-[11px] font-bold text-[#dce5ff]/90 transition-colors hover:border-[#d6ff43] hover:text-[#d6ff43] cursor-pointer disabled:opacity-35"
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setState((prev) => ({
+                      ...prev,
+                      prefs: { ...prev.prefs, muteReactions: !prev.prefs.muteReactions },
+                    }))
+                  }
+                  className="rounded-full border border-dashed border-[#fffdf8]/25 px-2.5 py-1 text-[11px] font-semibold text-[#dce5ff]/55 hover:text-[#fffdf8] cursor-pointer"
+                >
+                  {state.prefs.muteReactions ? "Aktifkan" : "Bisukan"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ---------------- POST-MATCH SUMMARY (MATCHING PHOTO 2) ---------------- */}
+        {phase === "summary" && lastMatchSummary && opponent && (
+          <div className="mx-auto max-w-3xl space-y-4 animate-fade-up">
+            {/* 2-Side Result Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+              <div>
+                <h1 className="text-3xl font-black tracking-tight text-[#fffdf8] sm:text-4xl">
+                  {lastMatchSummary.forfeited
+                    ? "Kamu keluar."
+                    : lastMatchSummary.outcome === "win"
+                    ? "Kamu menang!"
+                    : lastMatchSummary.outcome === "loss"
+                    ? "Kamu kalah."
+                    : "Hasil seri."}
+                </h1>
+                <p className="mt-1 text-sm font-medium text-[#dce5ff]/75">
+                  Kamu menjawab benar {lastMatchSummary.playerScore} dari {records.length}.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <InstansiBadge instansi={playerInstansi} size="md" />
+                <div className="text-center">
+                  <p className="text-3xl font-black tracking-tight text-[#fffdf8] tabular-nums sm:text-4xl leading-none">
+                    {lastMatchSummary.playerPoints}
+                    <span className="mx-1.5 text-[#dce5ff]/45">–</span>
+                    {lastMatchSummary.opponentPoints}
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-semibold text-[#dce5ff]/60">poin</p>
+                </div>
+                <InstansiBadge instansi={opponent.instansi} size="md" />
+              </div>
+            </div>
+
+            {/* Single-Row Full-Width Rating Strip (matching Photo 2) */}
+            {lastMatchSummary.isRanked ? (
+              <div className="rounded-2xl border border-[#243980] bg-[#101b42]/92 px-5 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex flex-1 items-center gap-3.5 min-w-[240px]">
+                    <span
+                      className={`inline-flex h-8 min-w-[46px] items-center justify-center rounded-full px-3 text-sm font-black tabular-nums ${
+                        lastMatchSummary.eloDelta >= 0
+                          ? "bg-[#d6ff43] text-[#09112b]"
+                          : "bg-[#e43d2f] text-[#fffdf8]"
+                      }`}
+                    >
+                      {formatSigned(lastMatchSummary.eloDelta)}
+                    </span>
+                    <span className="text-2xl font-black text-[#fffdf8] tabular-nums">
+                      {state.elo}
+                    </span>
+                    <div className="flex-1 min-w-[140px]">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                        <span className="text-[#d6ff43]">
+                          {tierInfo.name}
+                          {tierInfo.nextTierName
+                            ? ` · ${tierInfo.pointsToNext} poin lagi ke ${tierInfo.nextTierName}`
+                            : " · Tier Maks"}
+                        </span>
+                        {lastMatchSummary.difficulty === "hots" && lastMatchSummary.outcome === "win" && (
+                          <span className="rounded-full bg-[#d6ff43]/20 px-2 py-0.5 text-[10px] font-black text-[#d6ff43]">
+                            +50% HOTS
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#09112b]">
+                        <div
+                          className="h-full rounded-full bg-[#d6ff43] transition-all"
+                          style={{ width: `${tierInfo.progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right text-xs text-[#dce5ff]/70 tabular-nums">
+                    <p>Rating lawan {opponent.elo}</p>
+                    <p className="mt-0.5 font-semibold">
+                      {playerInstansi.shortName}{" "}
+                      <span className={lastMatchSummary.instansiDelta >= 0 ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                        {formatSigned(lastMatchSummary.instansiDelta)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#243980] bg-[#101b42]/92 px-4 py-3 text-xs font-semibold text-[#dce5ff]">
+                <Shield className="h-4 w-4 text-[#d6ff43]" />
+                Pertandingan Unranked — tidak mengubah Elo pribadi atau instansi.
+              </div>
+            )}
+
+            {/* Rekap per Soal Card — 2×5 Points Matrix (matching Photo 2) */}
+            <section className="rounded-2xl border border-[#243980] bg-[#101b42]/92 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowReview((v) => !v)}
+                className="flex w-full items-center justify-between px-5 py-4 text-left font-bold text-[#fffdf8] hover:bg-[#162456]/60 cursor-pointer"
+              >
+                <span>Rekap per soal</span>
+                {showReview ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+              </button>
+
+              {showReview && (
+                <div className="border-t border-[#243980]/70 px-5 pb-5 pt-4 space-y-4">
+                  {/* Column header 1..5 */}
+                  <div className="grid grid-cols-[36px_repeat(5,minmax(0,1fr))] items-center gap-2 sm:gap-2.5 text-center">
+                    <span />
+                    {records.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setExpandedReviewIdx(expandedReviewIdx === idx ? null : idx)}
+                        className={`text-xs font-bold tabular-nums cursor-pointer ${
+                          expandedReviewIdx === idx ? "text-[#d6ff43]" : "text-[#dce5ff]/65 hover:text-[#fffdf8]"
+                        }`}
+                      >
+                        {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Row 1: Player Points */}
+                  <div className="grid grid-cols-[36px_repeat(5,minmax(0,1fr))] items-center gap-2 sm:gap-2.5">
+                    <InstansiBadge instansi={playerInstansi} size="xs" />
+                    {records.map((rec, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setExpandedReviewIdx(expandedReviewIdx === idx ? null : idx)}
+                        className={`flex h-11 items-center justify-center rounded-xl text-sm font-black tabular-nums transition-transform hover:scale-[1.03] cursor-pointer ${
+                          rec.isCorrect
+                            ? "bg-[#d6ff43] text-[#09112b]"
+                            : "border border-[#e43d2f] bg-[#e43d2f]/12 text-[#ff8b80]"
+                        } ${expandedReviewIdx === idx ? "ring-2 ring-[#fffdf8]" : ""}`}
+                        title={`Soal ${idx + 1}: ${rec.isCorrect ? `${rec.playerPoints} poin` : "Salah"}`}
+                      >
+                        {rec.isCorrect ? rec.playerPoints : "✕"}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Row 2: Opponent Points */}
+                  <div className="grid grid-cols-[36px_repeat(5,minmax(0,1fr))] items-center gap-2 sm:gap-2.5">
+                    <InstansiBadge instansi={opponent.instansi} size="xs" />
+                    {records.map((rec, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setExpandedReviewIdx(expandedReviewIdx === idx ? null : idx)}
+                        className={`flex h-11 items-center justify-center rounded-xl text-sm font-black tabular-nums transition-transform hover:scale-[1.03] cursor-pointer ${
+                          rec.oppCorrect
+                            ? "bg-[#d6ff43] text-[#09112b]"
+                            : "border border-[#e43d2f] bg-[#e43d2f]/12 text-[#ff8b80]"
+                        } ${expandedReviewIdx === idx ? "ring-2 ring-[#fffdf8]" : ""}`}
+                        title={`Soal ${idx + 1} (${opponent.instansi.shortName}): ${rec.oppCorrect ? `${rec.oppPoints} poin` : "Salah"}`}
+                      >
+                        {rec.oppCorrect ? rec.oppPoints : "✕"}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="pt-1 text-xs text-[#dce5ff]/65">
+                    <p>100 poin per jawaban benar, ditambah hingga 50 poin bonus kecepatan.</p>
+                  </div>
+
+                  {/* Selected Question Explanation Panel */}
+                  {expandedReviewIdx !== null && records[expandedReviewIdx] && (() => {
+                    const rec = records[expandedReviewIdx];
+                    return (
+                      <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4 space-y-2.5 animate-fade-up">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="flex items-center gap-2 font-bold text-[#dce5ff]">
+                            {rec.isCorrect ? (
+                              <CheckCircle2 className="h-4 w-4 text-[#d6ff43]" />
+                            ) : (
+                              <XCircle className="h-4 w-4 text-[#e43d2f]" />
+                            )}
+                            Soal {expandedReviewIdx + 1} · {rec.question.topicLabel}
+                          </span>
+                          <span className="text-[#dce5ff]/65 tabular-nums">
+                            Kamu {formatSecondsShort(rec.timeMs)} ({rec.playerPoints} pt) · Lawan{" "}
+                            {formatSecondsShort(rec.oppTimeMs)} ({rec.oppPoints} pt)
+                          </span>
+                        </div>
+                        <div className="text-sm font-semibold text-[#fffdf8]">
+                          <MathText text={rec.question.prompt} tone="dark" />
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <span className="rounded-lg bg-[#101b42] px-2.5 py-1 text-[#dce5ff]">
+                            Kamu:{" "}
+                            <strong className={rec.isCorrect ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                              {rec.tabLeft ? "Pindah tab" : rec.chosenKey ?? "Waktu habis"}
+                            </strong>
+                          </span>
+                          <span className="rounded-lg bg-[#101b42] px-2.5 py-1 text-[#dce5ff]">
+                            Lawan:{" "}
+                            <strong className={rec.oppCorrect ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                              {rec.oppChosenKey || "–"}
+                            </strong>
+                          </span>
+                          <span className="rounded-lg bg-[#101b42] px-2.5 py-1 text-[#dce5ff]">
+                            Kunci: <strong className="text-[#d6ff43]">{rec.question.correctKey}</strong>
+                          </span>
+                        </div>
+                        <div className="rounded-xl border border-[#243980]/80 bg-[#101b42] p-3 text-xs leading-relaxed text-[#dce5ff]/90">
+                          <strong className="text-[#d6ff43]">Pembahasan: </strong>
+                          <MathText text={rec.question.explanation} tone="dark" />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </section>
+
+            {/* 2-Row Action Buttons (matching Photo 2) */}
+            <div className="space-y-2.5">
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => startRankedMatch(matchDifficulty, matchTopic)}
+                  className="btn-3d-lime flex h-13 items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] px-5 text-sm font-extrabold text-[#09112b] cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Lawan acak lagi
+                </button>
+                <button
+                  type="button"
+                  onClick={startRematch}
+                  className="flex h-13 items-center justify-center gap-2 rounded-2xl border-2 border-[#fffdf8]/65 bg-transparent px-5 text-sm font-bold text-[#fffdf8] hover:bg-[#fffdf8]/10 cursor-pointer"
+                >
+                  <Swords className="h-4 w-4 text-[#d6ff43]" />
+                  Tanding ulang
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyChallenge}
+                  className="flex h-13 items-center justify-center gap-2 rounded-2xl border-2 border-[#fffdf8]/65 bg-transparent px-5 text-sm font-bold text-[#fffdf8] hover:bg-[#fffdf8]/10 cursor-pointer"
+                >
+                  <Users className="h-4 w-4 text-[#d6ff43]" />
+                  Tantang teman
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhase("lobby");
+                    setActiveTab("main");
+                    setShowAllTopicsModal(true);
+                  }}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#243980] bg-[#101b42]/80 px-3 text-xs font-semibold text-[#dce5ff] hover:border-[#d6ff43]/60 hover:text-[#fffdf8] cursor-pointer"
+                >
+                  <Grid3X3 className="h-3.5 w-3.5" />
+                  Ganti mode
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareResult}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#243980] bg-[#101b42]/80 px-3 text-xs font-semibold text-[#dce5ff] hover:border-[#d6ff43]/60 hover:text-[#fffdf8] cursor-pointer"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  Bagikan hasil
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhase("lobby");
+                    setActiveTab("main");
+                  }}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#243980] bg-[#101b42]/80 px-3 text-xs font-semibold text-[#dce5ff] hover:border-[#d6ff43]/60 hover:text-[#fffdf8] cursor-pointer"
+                >
+                  Kembali ke Lobby
+                </button>
+              </div>
+              {copiedMsg && (
+                <p className="text-center text-xs font-semibold text-[#d6ff43]">{copiedMsg}</p>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* === FOOTER (hidden during active match focus mode) === */}
+      {!inMatchFocus && (
+        <footer className="hidden border-t border-dashed border-[#243980]/80 py-6 text-center text-xs text-[#dce5ff]/60 md:block">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <button
+              type="button"
+              onClick={() => setShowHowToModal(true)}
+              className="hover:text-[#d6ff43] cursor-pointer"
+            >
+              Cara main &amp; sistem Elo
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDisplayModal(true)}
+              className="hover:text-[#d6ff43] cursor-pointer"
+            >
+              Display &amp; suara
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("peringkat")}
+              className="hover:text-[#d6ff43] cursor-pointer"
+            >
+              Peringkat instansi
+            </button>
+            <span>·</span>
+            <span>Duel TIU Instansi · Palet lesinaja.id · Logo resmi SSCASN BKN</span>
+          </div>
+        </footer>
+      )}
+
+      {/* === MOBILE BOTTOM TAB BAR (hidden during match focus) === */}
+      {!inMatchFocus && (
+        <nav
+          aria-label="Navigasi mobile"
+          className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t border-[#243980] bg-[#0b1536]/96 backdrop-blur-md md:hidden"
+        >
+          {(
+            [
+              ["main", "Main", Swords],
+              ["peringkat", "Peringkat", Trophy],
+              ["tantangan", "Tantangan", Target],
+              ["statistik", "Kamu", BarChart3],
+            ] as const
+          ).map(([tab, label, Icon]) => {
+            const active = activeTab === tab && phase === "lobby";
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setPhase("lobby");
+                  setActiveTab(tab);
+                }}
+                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-bold cursor-pointer ${
+                  active ? "text-[#d6ff43]" : "text-[#dce5ff]/65"
+                }`}
+              >
+                <Icon className="h-4.5 w-4.5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* === MODAL: SEMUA TOPIK (3x3 Grid with per-topic Elo) === */}
+      {showAllTopicsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Pilih Topik TIU</h2>
+              <button
+                type="button"
+                onClick={() => setShowAllTopicsModal(false)}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {DUEL_TOPICS.map((item) => {
+                const active = topic === item.id;
+                const tElo = state.topicElos[item.id] ?? 1200;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTopic(item.id);
+                      setShowAllTopicsModal(false);
+                    }}
+                    className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? "border-[#d6ff43] bg-[#162456]"
+                        : "border-[#243980] bg-[#0b1536] hover:border-[#2143d8]"
+                    }`}
+                  >
+                    <span className="text-sm font-bold text-[#fffdf8]">{item.label}</span>
+                    <span className="mt-1 text-xs font-bold text-[#d6ff43] tabular-nums">
+                      {tElo} Elo
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: DISPLAY & SOUND VOLUME === */}
+      {showDisplayModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Display &amp; Suara</h2>
+              <button
+                type="button"
+                onClick={() => setShowDisplayModal(false)}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-5 space-y-3">
+              {[
+                {
+                  key: "fewerAnimations" as const,
+                  title: "Kurangi animasi",
+                  desc: "Matikan animasi dekoratif (bar timer tetap mulus)",
+                  val: state.prefs.fewerAnimations,
+                },
+                {
+                  key: "darkQuestionCards" as const,
+                  title: "Kartu soal gelap",
+                  desc: "Matikan untuk tampilan kartu soal putih hangat (#fffdf8)",
+                  val: state.prefs.darkQuestionCards,
+                },
+                {
+                  key: "soundEnabled" as const,
+                  title: "Efek suara",
+                  desc: "Ping halus saat lawan menjawab, benar/salah, dan selesai",
+                  val: state.prefs.soundEnabled,
+                },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() =>
+                    setState((prev) => ({
+                      ...prev,
+                      prefs: { ...prev.prefs, [item.key]: !prev.prefs[item.key] },
+                    }))
+                  }
+                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-4 text-left hover:border-[#2143d8] cursor-pointer"
+                >
+                  <div>
+                    <p className="flex items-center gap-2 text-sm font-bold text-[#fffdf8]">
+                      {item.key === "soundEnabled" &&
+                        (item.val ? (
+                          <Volume2 className="h-4 w-4 text-[#d6ff43]" />
+                        ) : (
+                          <VolumeX className="h-4 w-4 text-[#dce5ff]/50" />
+                        ))}
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#dce5ff]/65">{item.desc}</p>
+                  </div>
+                  <span
+                    className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors ${
+                      item.val ? "bg-[#d6ff43] justify-end" : "bg-[#243980] justify-start"
+                    }`}
+                  >
+                    <span
+                      className={`h-5 w-5 rounded-full ${
+                        item.val ? "bg-[#09112b]" : "bg-[#fffdf8]"
+                      }`}
+                    />
+                  </span>
+                </button>
+              ))}
+
+              {/* Volume slider */}
+              <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-[#fffdf8]">Volume suara</span>
+                  <span className="text-[#d6ff43] tabular-nums">{state.prefs.soundVolume}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={state.prefs.soundVolume}
+                  disabled={!state.prefs.soundEnabled}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setState((prev) => ({
+                      ...prev,
+                      prefs: { ...prev.prefs, soundVolume: v },
+                    }));
+                  }}
+                  className="mt-2.5 w-full accent-[#d6ff43] cursor-pointer disabled:opacity-40"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: INSTANSI DETAIL & HEAD-TO-HEAD === */}
+      {instansiDetailObj && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <InstansiBadge instansi={instansiDetailObj} size="md" />
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#fffdf8]">{instansiDetailObj.shortName}</h2>
+                  <p className="text-xs text-[#dce5ff]/70">{instansiDetailObj.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInstansiDetail(null)}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-xl bg-[#0b1536] p-3">
+                <p className="text-[11px] text-[#dce5ff]/60">Peringkat</p>
+                <p className="text-xl font-black text-[#d6ff43] tabular-nums">#{instansiDetailObj.rank}</p>
+              </div>
+              <div className="rounded-xl bg-[#0b1536] p-3">
+                <p className="text-[11px] text-[#dce5ff]/60">Elo</p>
+                <p className="text-xl font-black text-[#fffdf8] tabular-nums">{instansiDetailObj.elo}</p>
+              </div>
+              <div className="rounded-xl bg-[#0b1536] p-3">
+                <p className="text-[11px] text-[#dce5ff]/60">Akurasi</p>
+                <p className="text-xl font-black text-[#d6ff43] tabular-nums">{instansiDetailObj.acc}%</p>
+              </div>
+            </div>
+            {(() => {
+              const h2h = state.headToHead[instansiDetailObj.code];
+              return (
+                <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4 text-xs">
+                  <p className="font-bold text-[#fffdf8]">Rekor Head-to-Head Kamu</p>
+                  {h2h ? (
+                    <p className="mt-1 text-[#dce5ff]/80 tabular-nums">
+                      <strong className="text-[#d6ff43]">{h2h.wins} Menang</strong> ·{" "}
+                      <strong className="text-[#ff8b80]">{h2h.losses} Kalah</strong> ·{" "}
+                      <strong>{h2h.draws} Seri</strong>
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[#dce5ff]/60">Belum pernah bertemu instansi ini.</p>
+                  )}
+                </div>
+              );
+            })()}
+            {instansiDetailObj.code !== state.instansiCode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setState((prev) => ({ ...prev, instansiCode: instansiDetailObj.code }));
+                  setSelectedInstansiDetail(null);
+                }}
+                className="w-full rounded-2xl bg-[#d6ff43] py-3 text-sm font-extrabold text-[#09112b] cursor-pointer"
+              >
+                Bela {instansiDetailObj.shortName}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: CARA MAIN & SISTEM ELO === */}
+      {showHowToModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl space-y-4 text-sm">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Cara Main &amp; Sistem Elo</h2>
+              <button
+                type="button"
+                onClick={() => setShowHowToModal(false)}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs leading-relaxed text-[#dce5ff]/85">
+              <div className="rounded-2xl bg-[#0b1536] p-4">
+                <p className="font-bold text-[#d6ff43]">1. Format Duel 1v1 (5 Soal)</p>
+                <p className="mt-1">
+                  <strong>Standard:</strong> maks 45 detik/soal. <strong>HOTS:</strong> maks 90 detik/soal dengan{" "}
+                  <strong>bonus +50% Elo</strong> saat menang. Jika jawaban benar seri, total waktu tercepat menang.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-[#0b1536] p-4">
+                <p className="font-bold text-[#d6ff43]">2. Sistem Elo &amp; Kalibrasi Awal</p>
+                <p className="mt-1">
+                  Mulai dari <strong>1200 Elo</strong>. Pada <strong>20 duel pertama</strong>, Elo bergerak lebih cepat (maks ±40).
+                  Setelah itu stabil (maks ±16), dan setiap kemenangan selalu minimal +1.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-[#0b1536] p-4">
+                <p className="font-bold text-[#d6ff43]">3. Aturan Fair Play</p>
+                <p className="mt-1">
+                  Saat duel Ranked berlangsung, <strong>pindah tab</strong> langsung menghitung soal sebagai salah.
+                  Keluar di tengah pertandingan dihitung kalah dengan penalti <strong>2× Elo</strong>.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-[#0b1536] p-4">
+                <p className="font-bold text-[#d6ff43]">4. 8 Tier Rating</p>
+                <p className="mt-1">
+                  Pemula (&lt;1100) · Dasar (1100) · Menengah (1200) · Kompeten (1300) · Andal (1400) · Ahli (1500) · Pakar (1600) · Utama (1700+)
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: QUIT CONFIRMATION (Ranked 2x Penalty) === */}
+      {showQuitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl border border-[#e43d2f]/60 bg-[#101b42] p-6 text-center shadow-2xl space-y-4">
+            <AlertTriangle className="mx-auto h-10 w-10 text-[#ff8b80]" />
+            <h2 className="text-lg font-extrabold text-[#fffdf8]">Keluar dari duel?</h2>
+            <p className="text-xs leading-relaxed text-[#dce5ff]/80">
+              {isRankedMatch
+                ? "Keluar di tengah duel Ranked dihitung kalah dan terkena penalti 2× penurunan Elo."
+                : "Pertandingan Unranked ini akan berakhir tanpa mengubah Elo."}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowQuitModal(false)}
+                className="rounded-xl bg-[#d6ff43] py-2.5 text-xs font-extrabold text-[#09112b] cursor-pointer"
+              >
+                Lanjut Main
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmForfeit}
+                className="rounded-xl border border-[#e43d2f]/60 bg-[#e43d2f]/20 py-2.5 text-xs font-bold text-[#ff8b80] cursor-pointer"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: INSTANSI PICKER & NICKNAME === */}
+      {showInstansiModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Pilih Instansi &amp; Profil</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowInstansiModal(false);
+                  setEditingNickname(false);
+                }}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#dce5ff]/60">
+                Nama panggilan (tanpa login)
+              </p>
+              {editingNickname ? (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    value={nicknameDraft}
+                    onChange={(e) => setNicknameDraft(e.target.value)}
+                    maxLength={24}
+                    className="flex-1 rounded-xl border border-[#243980] bg-[#101b42] px-3 py-2 text-sm text-[#fffdf8] focus:border-[#d6ff43] focus:outline-none"
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSaveNickname();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveNickname}
+                    className="rounded-xl bg-[#d6ff43] px-4 py-2 text-xs font-black text-[#09112b] cursor-pointer"
+                  >
+                    Simpan
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#fffdf8]">{state.nickname}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNicknameDraft(state.nickname);
+                      setEditingNickname(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#162456] px-2.5 py-1 text-xs font-semibold text-[#d6ff43] cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Ubah
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#dce5ff]/50" />
+                <input
+                  value={instansiSearch}
+                  onChange={(e) => setInstansiSearch(e.target.value)}
+                  placeholder="Cari kementerian / lembaga..."
+                  className="w-full rounded-xl border border-[#243980] bg-[#0b1536] py-2 pl-9 pr-3 text-sm text-[#fffdf8] placeholder:text-[#dce5ff]/45 focus:border-[#d6ff43] focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                {(["Semua", "Kementerian", "Lembaga"] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setInstansiGroupFilter(g)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                      instansiGroupFilter === g
+                        ? "bg-[#2143d8] text-[#fffdf8]"
+                        : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3 flex-1 overflow-y-auto pr-1 space-y-1.5">
+              {filteredInstansiModal.map((item) => {
+                const active = item.code === state.instansiCode;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => {
+                      setState((prev) => ({ ...prev, instansiCode: item.code }));
+                      setShowInstansiModal(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? "border-[#d6ff43] bg-[#162456]"
+                        : "border-[#243980]/60 bg-[#0b1536] hover:border-[#2143d8]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <InstansiBadge instansi={item} size="xs" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-[#fffdf8]">{item.shortName}</p>
+                        <p className="truncate text-[11px] text-[#dce5ff]/60">
+                          {item.name} · {item.group}
+                        </p>
+                      </div>
+                    </div>
+                    {active && <Check className="h-4 w-4 shrink-0 text-[#d6ff43]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL: LAWAN TEMAN (UNRANKED) === */}
+      {showFriendModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#fffdf8]">Lawan Teman (Unranked)</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFriendModal(false);
+                  setFriendError(null);
+                }}
+                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {incomingChallenge && (
+              <div className="rounded-2xl border border-[#d6ff43]/60 bg-[#162456] p-4 space-y-3">
+                <div className="flex items-center gap-3">
+                  <InstansiBadge
+                    instansi={getInstansi(incomingChallenge.challengerInstansi)}
+                    size="sm"
+                  />
+                  <div>
+                    <p className="text-sm font-extrabold text-[#fffdf8]">
+                      Tantangan dari {incomingChallenge.challengerName}
+                    </p>
+                    <p className="text-xs text-[#dce5ff]/75">
+                      Target: {incomingChallenge.challengerScore}/5 ·{" "}
+                      {formatSeconds(incomingChallenge.challengerTimeMs)} ·{" "}
+                      {incomingChallenge.difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => startFriendMatch(incomingChallenge)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#d6ff43] py-2.5 text-sm font-extrabold text-[#09112b] cursor-pointer"
+                >
+                  <Swords className="h-4 w-4" />
+                  Terima Tantangan (5 Soal Sama)
+                </button>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4 space-y-2.5">
+              <p className="text-sm font-bold text-[#fffdf8]">Buat tantangan baru</p>
+              <p className="text-xs text-[#dce5ff]/70">
+                Mainkan 5 soal ({difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"} ·{" "}
+                {selectedTopicLabel}), lalu bagikan tautan ke temanmu untuk adu skor pada soal yang persis sama.
+              </p>
+              <button
+                type="button"
+                onClick={() => startFriendMatch()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2143d8] py-2.5 text-sm font-bold text-[#fffdf8] hover:bg-[#1731ac] cursor-pointer"
+              >
+                <ArrowRight className="h-4 w-4" />
+                Mulai &amp; Buat Link
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-[#243980] bg-[#0b1536] p-4 space-y-2.5">
+              <p className="text-sm font-bold text-[#fffdf8]">Tempel kode / tautan teman</p>
+              <input
+                value={friendCodeInput}
+                onChange={(e) => {
+                  setFriendCodeInput(e.target.value);
+                  setFriendError(null);
+                }}
+                placeholder="https://.../?tantangan=..."
+                className="w-full rounded-xl border border-[#243980] bg-[#101b42] px-3 py-2 text-xs text-[#fffdf8] placeholder:text-[#dce5ff]/40 focus:border-[#d6ff43] focus:outline-none"
+              />
+              {friendError && <p className="text-xs text-[#ff8b80]">{friendError}</p>}
+              <button
+                type="button"
+                onClick={handleAcceptFriendCode}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#243980] bg-[#162456] py-2 text-xs font-bold text-[#d6ff43] hover:border-[#d6ff43] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Buka Tantangan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
