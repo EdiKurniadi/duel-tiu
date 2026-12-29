@@ -10,6 +10,9 @@ import { generateKecepatanQuestion } from "./kecepatan-engine";
 import { generateUmurQuestion } from "./umur-engine";
 import { generateCeritaExtraQuestion } from "./cerita-engine";
 import { generateSilogismeQuestion } from "./silogisme-engine";
+import { generatePecahanDesimalQuestion } from "./pecahan-desimal-engine";
+import { generatePerbandinganKuantitatifQuestion } from "./perbandingan-kuantitatif-engine";
+import { generateKecukupanDataQuestion } from "./kecukupan-data-engine";
 import {
   buildCleanNumericOptions,
   buildFourOptions,
@@ -36,7 +39,10 @@ export type DuelTopicFilter =
   | "figural"
   | "kecepatan"
   | "umur"
-  | "cerita";
+  | "aritmatika-sosial"
+  | "cerita"
+  | "perbandingan-kuantitatif"
+  | "kecukupan-data";
 
 export interface DuelTopicOption {
   id: DuelTopicFilter;
@@ -53,7 +59,10 @@ export const DUEL_TOPICS: DuelTopicOption[] = [
   { id: "figural", label: "Figural", shortLabel: "Figural" },
   { id: "kecepatan", label: "Kecepatan, Jarak & Waktu", shortLabel: "Jarak & Waktu" },
   { id: "umur", label: "Masalah Umur", shortLabel: "Umur" },
+  { id: "aritmatika-sosial", label: "Aritmatika Sosial", shortLabel: "Aritmatika" },
   { id: "cerita", label: "Soal Cerita", shortLabel: "Cerita" },
+  { id: "perbandingan-kuantitatif", label: "Perbandingan Kuantitatif", shortLabel: "P vs Q" },
+  { id: "kecukupan-data", label: "Kecukupan Data", shortLabel: "Kecukupan Data" },
 ];
 
 export interface DuelOption {
@@ -94,38 +103,38 @@ function normalizeOptionsFromLegacy(
  * Generator persamaan linear cepat (Answer-First, selalu bulat bersih).
  * Contoh: "Jika 8x + 4 = 52, berapakah nilai x?"
  */
-function buildLinearEquationQuestion(difficulty: DuelDifficulty): DuelQuestion {
+export function buildLinearEquationByVariant(
+  variant: "std" | "hots-2side" | "hots-frac"
+): DuelQuestion {
   const x = randInt(3, 14);
   const isPlus = Math.random() < 0.5;
 
-  if (difficulty === "hots") {
-    // 50% ax ± b = cx + d, 50% k(ax ± b) = cx + d atau (ax + b)/m = n
-    if (Math.random() < 0.5) {
-      const a = randInt(4, 11);
-      const b = randInt(3, 28);
-      const c = randInt(1, a - 2);
-      const diff = a - c;
-      const rhsVal = diff * x + (isPlus ? b : -b);
-      const leftSign = isPlus ? "+" : "−";
-      const rhsSign = rhsVal >= 0 ? "+" : "−";
-      const prompt = `Jika ${a}x ${leftSign} ${b} = ${c}x ${rhsSign} ${Math.abs(rhsVal)}, berapakah nilai x?`;
-      const { options, correctKey } = buildCleanNumericOptions(
-        x, [-3, -2, -1, 1, 2, 3], (n) => `${n}`
-      );
-      return {
-        id: `lin-h2-${Math.floor(Math.random() * 1e9)}`,
-        templateId: "hc-hots-linear2",
-        topic: "hitung-cepat",
-        topicLabel: "Aljabar Linear",
-        difficulty,
-        prompt,
-        options,
-        correctKey,
-        explanation: `Pindahkan suku x ke kiri: (${a} − ${c})x = ${rhsVal} ${isPlus ? "−" : "+"} ${b} → ${diff}x = ${diff * x} → x = ${x}.`,
-      };
-    }
+  if (variant === "hots-2side") {
+    const a = randInt(4, 11);
+    const b = randInt(3, 28);
+    const c = randInt(1, a - 2);
+    const diff = a - c;
+    const rhsVal = diff * x + (isPlus ? b : -b);
+    const leftSign = isPlus ? "+" : "−";
+    const rhsSign = rhsVal >= 0 ? "+" : "−";
+    const prompt = `Jika ${a}x ${leftSign} ${b} = ${c}x ${rhsSign} ${Math.abs(rhsVal)}, berapakah nilai x?`;
+    const { options, correctKey } = buildCleanNumericOptions(
+      x, [-3, -2, -1, 1, 2, 3], (n) => `${n}`
+    );
+    return {
+      id: `lin-h2-${Math.floor(Math.random() * 1e9)}`,
+      templateId: "hc-hots-linear2",
+      topic: "hitung-cepat",
+      topicLabel: "Aljabar Linear",
+      difficulty: "hots",
+      prompt,
+      options,
+      correctKey,
+      explanation: `Pindahkan suku x ke kiri: (${a} − ${c})x = ${rhsVal} ${isPlus ? "−" : "+"} ${b} → ${diff}x = ${diff * x} → x = ${x}.`,
+    };
+  }
 
-    // Persamaan pecahan bertingkat / kurung: (ax + b) / m = n
+  if (variant === "hots-frac") {
     const m = pick([2, 3, 4, 5]);
     const a = randInt(2, 6);
     const n = randInt(4, 12);
@@ -140,7 +149,7 @@ function buildLinearEquationQuestion(difficulty: DuelDifficulty): DuelQuestion {
       templateId: "hc-hots-linear-frac",
       topic: "hitung-cepat",
       topicLabel: "Aljabar Linear",
-      difficulty,
+      difficulty: "hots",
       prompt,
       options,
       correctKey,
@@ -161,12 +170,19 @@ function buildLinearEquationQuestion(difficulty: DuelDifficulty): DuelQuestion {
     templateId: "hc-std-linear",
     topic: "hitung-cepat",
     topicLabel: "Aljabar Linear",
-    difficulty,
+    difficulty: "standard",
     prompt,
     options,
     correctKey,
     explanation: `${a}x = ${c} ${isPlus ? "−" : "+"} ${b} = ${a * x} → x = ${a * x} / ${a} = ${x}.`,
   };
+}
+
+function buildLinearEquationQuestion(difficulty: DuelDifficulty): DuelQuestion {
+  if (difficulty === "hots") {
+    return buildLinearEquationByVariant(Math.random() < 0.5 ? "hots-2side" : "hots-frac");
+  }
+  return buildLinearEquationByVariant("std");
 }
 
 function buildOneQuestion(
@@ -224,14 +240,79 @@ function buildOneQuestion(
     };
   }
 
+  if (topic === "perbandingan-kuantitatif") {
+    const q = generatePerbandinganKuantitatifQuestion(difficulty, recentTemplates);
+    recentTemplates.push(q.templateId);
+    return {
+      id: `pk-${uid}`,
+      templateId: q.templateId,
+      topic,
+      topicLabel: q.topicLabel,
+      difficulty,
+      prompt: q.prompt,
+      table: q.table,
+      options: q.options,
+      correctKey: q.correctKey,
+      explanation: q.explanation,
+    };
+  }
+
+  if (topic === "kecukupan-data") {
+    const q = generateKecukupanDataQuestion(difficulty, recentTemplates);
+    recentTemplates.push(q.templateId);
+    return {
+      id: `kd-${uid}`,
+      templateId: q.templateId,
+      topic,
+      topicLabel: q.topicLabel,
+      difficulty,
+      prompt: q.prompt,
+      options: q.options,
+      correctKey: q.correctKey,
+      explanation: q.explanation,
+    };
+  }
+
+  if (topic === "aritmatika-sosial") {
+    const level = difficulty === "hots" ? 3 : pick([1, 2] as const);
+    const q = generateAritmatikaQuestion(level);
+    const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
+    return {
+      id: `ar-${q.id}-${uid}`,
+      templateId: `ar-${difficulty === "hots" ? "hots" : "std"}-lvl${level}-${q.kind}`,
+      topic,
+      topicLabel: "Aritmatika Sosial",
+      difficulty,
+      prompt: q.prompt,
+      options,
+      correctKey,
+      explanation: q.tip,
+    };
+  }
+
   if (topic === "hitung-cepat") {
     const roll = Math.random();
     if (difficulty === "standard") {
-      // Standard: 35% konversi dasar, 40% operasi 1-2 langkah, 25% persamaan linear 1 sisi
-      if (roll < 0.25) {
+      // Standard: 40% pecahan-desimal PDF, 20% konversi, 22% operasi, 18% linear 1 sisi
+      if (roll < 0.4) {
+        const q = generatePecahanDesimalQuestion("standard", recentTemplates);
+        recentTemplates.push(q.templateId);
+        return {
+          id: `pdp-${uid}`,
+          templateId: q.templateId,
+          topic,
+          topicLabel: q.topicLabel,
+          difficulty,
+          prompt: q.prompt,
+          options: q.options,
+          correctKey: q.correctKey,
+          explanation: q.explanation,
+        };
+      }
+      if (roll < 0.58) {
         return buildLinearEquationQuestion("standard");
       }
-      const cat = roll < 0.6 ? "conversion" : "operation";
+      const cat = roll < 0.78 ? "conversion" : "operation";
       const q = generateHitungQuestion(cat, 1);
       const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
       return {
@@ -247,11 +328,26 @@ function buildOneQuestion(
       };
     }
 
-    // HOTS: 0% konversi dasar & 0% operasi dasar!
-    if (roll < 0.16) {
+    // HOTS: 38% pecahan-desimal HOTS PDF, 0% konversi/operasi dasar!
+    if (roll < 0.38) {
+      const q = generatePecahanDesimalQuestion("hots", recentTemplates);
+      recentTemplates.push(q.templateId);
+      return {
+        id: `pdp-${uid}`,
+        templateId: q.templateId,
+        topic,
+        topicLabel: q.topicLabel,
+        difficulty,
+        prompt: q.prompt,
+        options: q.options,
+        correctKey: q.correctKey,
+        explanation: q.explanation,
+      };
+    }
+    if (roll < 0.5) {
       return buildLinearEquationQuestion("hots");
     }
-    if (roll < 0.34) {
+    if (roll < 0.62) {
       const q = generateSisaBagiQuestion("pasangan-setara", "mixed", "ratusan", 6);
       const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
       return {
@@ -267,7 +363,7 @@ function buildOneQuestion(
         explanation: `${q.steps.join(" ")} — ${q.tip}`,
       };
     }
-    const hotsCat = roll < 0.56 ? "algebra" : roll < 0.78 ? "power" : "comparison";
+    const hotsCat = roll < 0.75 ? "algebra" : roll < 0.88 ? "power" : "comparison";
     const q = generateHitungQuestion(hotsCat, 10);
     const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
     return {
@@ -323,23 +419,7 @@ function buildOneQuestion(
   }
 
   if (topic === "cerita") {
-    // 45% Aritmatika Sosial (Level 1-2 Std, Level 3 HOTS) + 55% Statistika/Geometri/Kombinatorika/Peluang
-    if (Math.random() < 0.45) {
-      const level = difficulty === "hots" ? 3 : pick([1, 2] as const);
-      const q = generateAritmatikaQuestion(level);
-      const { options, correctKey } = normalizeOptionsFromLegacy(q.options, q.correctAnswer);
-      return {
-        id: `ar-${q.id}-${uid}`,
-        templateId: `ar-${difficulty === "hots" ? "hots" : "std"}-lvl${level}-${q.kind}`,
-        topic,
-        topicLabel: "Aritmatika Sosial",
-        difficulty,
-        prompt: q.prompt,
-        options,
-        correctKey,
-        explanation: q.tip,
-      };
-    }
+    // Murni Statistika, Geometri, Kombinatorika & Peluang (Aritmatika Sosial kini topik sendiri!)
     const q = generateCeritaExtraQuestion(difficulty, recentTemplates);
     recentTemplates.push(q.templateId);
     return {
@@ -397,7 +477,10 @@ const ALL_SPECIFIC_TOPICS: Exclude<DuelTopicFilter, "campuran">[] = [
   "figural",
   "kecepatan",
   "umur",
+  "aritmatika-sosial",
   "cerita",
+  "perbandingan-kuantitatif",
+  "kecukupan-data",
 ];
 
 export function generateDuelQuestions(

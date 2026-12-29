@@ -232,7 +232,10 @@ const DEFAULT_TOPIC_IDS = [
   "figural",
   "kecepatan",
   "umur",
+  "aritmatika-sosial",
   "cerita",
+  "perbandingan-kuantitatif",
+  "kecukupan-data",
 ];
 
 export function getTodayKey(): string {

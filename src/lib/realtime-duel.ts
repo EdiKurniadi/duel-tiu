@@ -958,7 +958,7 @@ export async function syncPlayerProfileToCloud(state: DuelState): Promise<void> 
   }
   const playedTopics = Array.from(new Set(state.playedTopics.filter((t) => VALID_TOPICS.has(t)))).slice(
     0,
-    12
+    20
   );
   const achievements = Array.from(new Set(state.achievements.map((a) => String(a).slice(0, 32)))).slice(
     0,

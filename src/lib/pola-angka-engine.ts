@@ -1379,6 +1379,78 @@ export function generatePolaAngkaByTier(
   };
 }
 
+export interface PolaAngkaTemplateMeta {
+  id: string;
+  kind: PolaAngkaQuestionKind;
+  tplNum: number;
+  tier: "standard" | "hots";
+  label: string;
+}
+
+export const POLA_ANGKA_TEMPLATE_META: PolaAngkaTemplateMeta[] = [
+  // Standard (11)
+  { id: "pa-std-mh-1", kind: "matriks-horizontal", tplNum: 1, tier: "standard", label: "Matriks Horizontal: c1×c2 + c3 = c4" },
+  { id: "pa-std-mh-2", kind: "matriks-horizontal", tplNum: 2, tier: "standard", label: "Matriks Horizontal: c1×c2 − c3 = c4" },
+  { id: "pa-std-mh-3", kind: "matriks-horizontal", tplNum: 3, tier: "standard", label: "Matriks Horizontal: (c1+c2)×c3 = c4" },
+  { id: "pa-std-mh-5", kind: "matriks-horizontal", tplNum: 5, tier: "standard", label: "Matriks Horizontal: c1×c2 + c1 + c2 = c3" },
+  { id: "pa-std-mh-7", kind: "matriks-horizontal", tplNum: 7, tier: "standard", label: "Matriks Horizontal: c1+c4 = c2+c3" },
+  { id: "pa-std-mv-1", kind: "matriks-vertikal", tplNum: 1, tier: "standard", label: "Matriks Vertikal: r1×r2 + r3 = r4" },
+  { id: "pa-std-mv-2", kind: "matriks-vertikal", tplNum: 2, tier: "standard", label: "Matriks Vertikal: r1×r2 − r3 = r4" },
+  { id: "pa-std-mv-4", kind: "matriks-vertikal", tplNum: 4, tier: "standard", label: "Matriks Vertikal: Fibonacci" },
+  { id: "pa-std-mv-6", kind: "matriks-vertikal", tplNum: 6, tier: "standard", label: "Matriks Vertikal: Rata-rata" },
+  { id: "pa-std-sn-1", kind: "suku-ke-n", tplNum: 1, tier: "standard", label: "Suku ke-n: Fungsi Linear Naik" },
+  { id: "pa-std-dr-1", kind: "deret", tplNum: 1, tier: "standard", label: "Deret: Aritmatika Bertingkat" },
+  // HOTS (19)
+  { id: "pa-hots-mh-4", kind: "matriks-horizontal", tplNum: 4, tier: "hots", label: "Matriks Horizontal: (c1+c2)/c3 = c4" },
+  { id: "pa-hots-mh-6", kind: "matriks-horizontal", tplNum: 6, tier: "hots", label: "Matriks Horizontal: c1×c2 = c3×c4" },
+  { id: "pa-hots-mh-8", kind: "matriks-horizontal", tplNum: 8, tier: "hots", label: "Matriks Horizontal: c1² ± c2 = c3" },
+  { id: "pa-hots-mv-3", kind: "matriks-vertikal", tplNum: 3, tier: "hots", label: "Matriks Vertikal: r2×r3 + r1 = r4" },
+  { id: "pa-hots-mv-5", kind: "matriks-vertikal", tplNum: 5, tier: "hots", label: "Matriks Vertikal: r1² ± r2 = r3" },
+  { id: "pa-hots-mv-7", kind: "matriks-vertikal", tplNum: 7, tier: "hots", label: "Matriks Vertikal: r1×r4 = r2×r3" },
+  { id: "pa-hots-mv-8", kind: "matriks-vertikal", tplNum: 8, tier: "hots", label: "Matriks Vertikal: r1+2r2+r3 = r4" },
+  { id: "pa-hots-sn-2", kind: "suku-ke-n", tplNum: 2, tier: "hots", label: "Suku ke-n: Linear Turun / Negatif" },
+  { id: "pa-hots-sn-3", kind: "suku-ke-n", tplNum: 3, tier: "hots", label: "Suku ke-n: Reverse Lookup" },
+  { id: "pa-hots-sn-4", kind: "suku-ke-n", tplNum: 4, tier: "hots", label: "Suku ke-n: Kuadrat Geser n²±k" },
+  { id: "pa-hots-sn-5", kind: "suku-ke-n", tplNum: 5, tier: "hots", label: "Suku ke-n: Kuadrat Faktor n(n+k)" },
+  { id: "pa-hots-sn-6", kind: "suku-ke-n", tplNum: 6, tier: "hots", label: "Suku ke-n: Kubik / Segitiga" },
+  { id: "pa-hots-sn-7", kind: "suku-ke-n", tplNum: 7, tier: "hots", label: "Suku ke-n: Pola Kode 3-Digit" },
+  { id: "pa-hots-sn-8", kind: "suku-ke-n", tplNum: 8, tier: "hots", label: "Suku ke-n: Eksponensial 2ⁿ+k" },
+  { id: "pa-hots-dr-2", kind: "deret", tplNum: 2, tier: "hots", label: "Deret: Selisih Geometri" },
+  { id: "pa-hots-dr-3", kind: "deret", tplNum: 3, tier: "hots", label: "Deret: Fibonacci / Geser" },
+  { id: "pa-hots-dr-4", kind: "deret", tplNum: 4, tier: "hots", label: "Deret: 2 Larik Loncat" },
+  { id: "pa-hots-dr-5", kind: "deret", tplNum: 5, tier: "hots", label: "Deret: Bergantian ×2 & +k" },
+  { id: "pa-hots-dr-6", kind: "deret", tplNum: 6, tier: "hots", label: "Deret: Kuadrat Berurutan Geser" },
+];
+
+export function generatePolaAngkaByTemplateId(
+  kind: PolaAngkaQuestionKind,
+  tplNum: number,
+  tier: "standard" | "hots"
+): PolaAngkaQuestion {
+  const qNum = tier === "standard" ? 1 : 15;
+  const askInner = tier === "hots";
+  let q: PolaAngkaQuestion;
+  switch (kind) {
+    case "matriks-horizontal":
+      q = generateMatriksHorizontal(qNum, tplNum, askInner);
+      break;
+    case "matriks-vertikal":
+      q = generateMatriksVertikal(qNum, tplNum, askInner);
+      break;
+    case "suku-ke-n":
+      q = generateSukuKeN(qNum, tplNum);
+      break;
+    case "deret":
+      q = generateDeret(qNum, tplNum);
+      break;
+  }
+  return {
+    ...q,
+    id: `pa-${tier === "standard" ? "std" : "hots"}-${q.id}`,
+    difficulty: tier === "standard" ? 1 : 3,
+  };
+}
+
 /**
  * Generates a balanced set of questions. In "mixed" mode, rotates through a
  * shuffled bag of all 4 question kinds so players experience every pattern type.

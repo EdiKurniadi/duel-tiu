@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "lint": "tsc --noEmit && eslint firestore.rules",
     "preview": "vite preview",
-    "test:gen": "node scripts/verify-generators.mjs"
+    "test:gen": "node scripts/verify-generators.mjs",
+    "audit": "vite --port 5174 --open /audit.html",
+    "audit:deep": "node scripts/audit-deep.mjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

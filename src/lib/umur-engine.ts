@@ -419,3 +419,13 @@ export function generateUmurQuestion(
   const tpl = pickTemplate(pool, recentIds);
   return tpl.generate();
 }
+
+export const UMUR_TEMPLATE_META: { id: string; difficulty: "standard" | "hots" }[] = [
+  ...STANDARD_TEMPLATES.map((t) => ({ id: t.id, difficulty: "standard" as const })),
+  ...HOTS_TEMPLATES.map((t) => ({ id: t.id, difficulty: "hots" as const })),
+];
+
+export function generateUmurByTemplateId(templateId: string): ProceduralQuestionBase | null {
+  const tpl = [...STANDARD_TEMPLATES, ...HOTS_TEMPLATES].find((t) => t.id === templateId);
+  return tpl ? tpl.generate() : null;
+}

@@ -328,7 +328,7 @@ const QuestionStage = memo(function QuestionStage({
                               : "border-slate-400 bg-slate-50 text-slate-950"
                           }`}
                         >
-                          {cell}
+                          <MathText text={cell} tone={darkCards ? "dark" : "light"} />
                         </td>
                       );
                     })}

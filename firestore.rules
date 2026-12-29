@@ -42,7 +42,10 @@ service cloud.firestore {
         'figural',
         'kecepatan',
         'umur',
-        'cerita'
+        'aritmatika-sosial',
+        'cerita',
+        'perbandingan-kuantitatif',
+        'kecukupan-data'
       ];
     }
 
@@ -177,8 +180,8 @@ service cloud.firestore {
         && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500000
         && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 10000
         && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
-        && data.topicElos is map && data.topicElos.size() <= 12
-        && data.playedTopics is list && data.playedTopics.size() <= 12
+        && data.topicElos is map && data.topicElos.size() <= 20
+        && data.playedTopics is list && data.playedTopics.size() <= 20
         && (data.playedTopics.size() == 0 || data.playedTopics[0] is string)
         && data.achievements is list && data.achievements.size() <= 20
         && (data.achievements.size() == 0 || data.achievements[0] is string)

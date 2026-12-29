@@ -764,17 +764,23 @@ export function generatePerbandinganBerbalikQuestion(): GameQuestion {
 // GENERATOR HOTS (LEVEL "lanjutan" — 90 DETIK, MULTI-LANGKAH)
 // =========================================================================
 
-function generatePerbandinganHotsQuestion(topic: PerbandinganTopic = "all"): GameQuestion {
-  type HotsKind = "proyek" | "campuran3" | "berantai3" | "ubah-rasio";
-  let kind: HotsKind;
-  if (topic === "konsep") {
-    kind = sample(["berantai3", "ubah-rasio"] as HotsKind[]);
+type PerbandinganHotsKind = "proyek" | "campuran3" | "berantai3" | "ubah-rasio";
+
+function generatePerbandinganHotsQuestion(
+  topic: PerbandinganTopic = "all",
+  forcedKind?: PerbandinganHotsKind
+): GameQuestion {
+  let kind: PerbandinganHotsKind;
+  if (forcedKind) {
+    kind = forcedKind;
+  } else if (topic === "konsep") {
+    kind = sample(["berantai3", "ubah-rasio"] as PerbandinganHotsKind[]);
   } else if (topic === "senilai") {
-    kind = sample(["campuran3", "ubah-rasio"] as HotsKind[]);
+    kind = sample(["campuran3", "ubah-rasio"] as PerbandinganHotsKind[]);
   } else if (topic === "berbalik") {
     kind = "proyek";
   } else {
-    kind = sample(["proyek", "campuran3", "berantai3", "ubah-rasio"] as HotsKind[]);
+    kind = sample(["proyek", "campuran3", "berantai3", "ubah-rasio"] as PerbandinganHotsKind[]);
   }
 
   if (kind === "proyek") {
@@ -1030,4 +1036,29 @@ export function getPerbandinganSurvivalTimeLimitSec(questionNumber: number = 1):
   const qNum = Math.max(1, questionNumber);
   const calculated = Math.round(45 - (qNum - 1) * 1.5);
   return Math.max(10, calculated);
+}
+
+export const PERBANDINGAN_TEMPLATE_META: {
+  id: string;
+  difficulty: "standard" | "hots";
+  label: string;
+}[] = [
+  { id: "pb-std-konsep", difficulty: "standard", label: "Konsep Rasio 2/3 Objek" },
+  { id: "pb-std-senilai", difficulty: "standard", label: "Perbandingan Senilai" },
+  { id: "pb-std-berbalik", difficulty: "standard", label: "Perbandingan Berbalik Nilai" },
+  { id: "pb-hots-proyek", difficulty: "hots", label: "Proyek Terhenti (Tambahan Pekerja)" },
+  { id: "pb-hots-campuran3", difficulty: "hots", label: "Perbandingan Gabungan 3 Variabel" },
+  { id: "pb-hots-berantai3", difficulty: "hots", label: "Rasio Berantai 3 Objek Beda Skala" },
+  { id: "pb-hots-ubah-rasio", difficulty: "hots", label: "Perubahan Rasio Anggota" },
+];
+
+export function generatePerbandinganByTemplateId(templateId: string): GameQuestion | null {
+  if (templateId === "pb-std-konsep") return generatePerbandinganQuestion("konsep", "dasar");
+  if (templateId === "pb-std-senilai") return generatePerbandinganQuestion("senilai", "dasar");
+  if (templateId === "pb-std-berbalik") return generatePerbandinganQuestion("berbalik", "dasar");
+  if (templateId === "pb-hots-proyek") return generatePerbandinganHotsQuestion("all", "proyek");
+  if (templateId === "pb-hots-campuran3") return generatePerbandinganHotsQuestion("all", "campuran3");
+  if (templateId === "pb-hots-berantai3") return generatePerbandinganHotsQuestion("all", "berantai3");
+  if (templateId === "pb-hots-ubah-rasio") return generatePerbandinganHotsQuestion("all", "ubah-rasio");
+  return null;
 }

@@ -21,3 +21,7 @@ dist-ssr
 Thumbs.db
 *.log
 *.tsbuildinfo
+
+# Local dev audit outputs
+.audit-deep-bundle.mjs
+audit-report.md
