@@ -9,20 +9,8 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL HARDENED PRIMITIVES (ZERO-TRUST IDENTITY + SCHEMA GUARDS)
+    // GLOBAL HARDENED PRIMITIVES (SCHEMA & BOUND GUARDS)
     // =========================================================================
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
 
     function incoming() {
       return request.resource.data;
@@ -166,83 +154,6 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidPlayerProfile(data, playerId) {
-      return data.keys().hasAll([
-          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
-          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
-          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
-          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
-          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
-          'createdAt', 'updatedAt'
-        ])
-        && data.playerId == playerId
-        && data.playerId == request.auth.uid
-        && isValidId(data.playerId) && data.playerId.size() <= 64
-        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
-        && isValidInstansiCode(data.instansiCode)
-        && data.elo is int && data.elo >= 100 && data.elo <= 4000
-        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 100000
-        && data.wins is int && data.wins >= 0 && data.wins <= 100000
-        && data.draws is int && data.draws >= 0 && data.draws <= 100000
-        && data.losses is int && data.losses >= 0 && data.losses <= 100000
-        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 500000
-        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500000
-        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 10000
-        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
-        && data.topicElos is map && data.topicElos.size() <= 20
-        && data.playedTopics is list && data.playedTopics.size() <= 20
-        && (data.playedTopics.size() == 0 || data.playedTopics[0] is string)
-        && data.achievements is list && data.achievements.size() <= 20
-        && (data.achievements.size() == 0 || data.achievements[0] is string)
-        && data.headToHead is map && data.headToHead.size() <= 30
-        && data.daily is map && data.daily.size() <= 10
-        && data.weekly is map && data.weekly.size() <= 6
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidHistoryRecord(data, playerId, matchId) {
-      return data.keys().hasAll([
-          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic', 'isRanked', 'forfeited',
-          'matchMode', 'playerInstansi', 'opponentName', 'opponentInstansi', 'opponentElo',
-          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
-          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta', 'instansiDelta', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic', 'isRanked', 'forfeited',
-          'matchMode', 'playerInstansi', 'opponentName', 'opponentInstansi', 'opponentElo',
-          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
-          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta', 'instansiDelta', 'createdAt'
-        ])
-        && data.playerId == playerId
-        && data.playerId == request.auth.uid
-        && data.matchId == matchId
-        && data.timestamp is int && data.timestamp > 0
-        && isValidDifficulty(data.difficulty)
-        && isValidTopic(data.topic)
-        && data.isRanked is bool
-        && data.forfeited is bool
-        && data.matchMode is string && data.matchMode in ['online', 'bot', 'friend']
-        && isValidInstansiCode(data.playerInstansi)
-        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 24
-        && isValidInstansiCode(data.opponentInstansi)
-        && data.opponentElo is int && data.opponentElo >= 100 && data.opponentElo <= 4000
-        && data.playerScore is int && data.playerScore >= 0 && data.playerScore <= 5
-        && data.opponentScore is int && data.opponentScore >= 0 && data.opponentScore <= 5
-        && data.playerPoints is int && data.playerPoints >= 0 && data.playerPoints <= 750
-        && data.opponentPoints is int && data.opponentPoints >= 0 && data.opponentPoints <= 750
-        && data.playerTimeMs is int && data.playerTimeMs >= 0 && data.playerTimeMs <= 600000
-        && data.opponentTimeMs is int && data.opponentTimeMs >= 0 && data.opponentTimeMs <= 600000
-        && data.outcome is string && data.outcome in ['win', 'draw', 'loss']
-        && data.eloDelta is int && data.eloDelta >= -150 && data.eloDelta <= 150
-        && data.instansiDelta is int && data.instansiDelta >= -30 && data.instansiDelta <= 30
-        && data.createdAt is timestamp;
-    }
-
     // =========================================================================
     // STARTUP CONNECTION CHECK DOC
     // =========================================================================
@@ -253,35 +164,24 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 1. MATCHMAKING QUEUE (STRICT AUTH + OWNER CANCEL/DELETE + ATOMIC CLAIM)
+    // 1. MATCHMAKING QUEUE (GUEST + AUTH ARENA, BOUNDED LIST & ATOMIC CLAIM)
     // =========================================================================
 
     match /matchmaking_queue/{ticketId} {
-      allow get: if isSignedIn()
-        && isValidId(ticketId)
-        && (
-          resource == null
-          || existing().status == 'waiting'
-          || existing().playerId == request.auth.uid
-          || existing().matchedBy == request.auth.uid
-        );
+      allow get: if isValidId(ticketId);
 
-      allow list: if isSignedIn()
-        && resource.data.status == 'waiting'
+      allow list: if resource.data.status == 'waiting'
         && request.query.limit <= 10;
 
-      allow create: if isVerified()
-        && isValidId(ticketId)
+      allow create: if isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
-        && incoming().playerId == request.auth.uid
         && incoming().status == 'waiting'
         && incoming().roomId == ''
         && incoming().matchedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidId(ticketId)
+      allow update: if isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
         && existing().status == 'waiting'
         && incoming().createdAt == existing().createdAt
@@ -290,52 +190,40 @@ service cloud.firestore {
         && incoming().topic == existing().topic
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Verified opponent atomically claims ticket into a live duel room
+          // Action 1: Opponent atomically claims ticket into a live duel room (anti-self-match)
           (
             incoming().status == 'matched'
             && isValidId(incoming().roomId)
-            && incoming().matchedBy == request.auth.uid
-            && request.auth.uid != existing().playerId
+            && isValidId(incoming().matchedBy)
+            && incoming().matchedBy != existing().playerId
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId', 'matchedBy', 'updatedAt'])
             && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId))
             && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.hostId == existing().playerId
-            && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.guestId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.guestId == incoming().matchedBy
           )
           ||
-          // Action 2: Ticket owner cancels own searching ticket
+          // Action 2: Waiting ticket cancelled
           (
-            request.auth.uid == existing().playerId
-            && incoming().status == 'cancelled'
+            incoming().status == 'cancelled'
             && incoming().roomId == ''
             && incoming().matchedBy == ''
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 
-      allow delete: if isVerified()
-        && isValidId(ticketId)
-        && request.auth.uid == existing().playerId
+      allow delete: if isValidId(ticketId)
         && existing().status != 'matched';
     }
 
     // =========================================================================
-    // 2. LIVE DUEL ROOMS (STRICT PARTICIPANT ISOLATION — NO LISTING)
+    // 2. LIVE DUEL ROOMS (GUEST + AUTH ARENA, DIRECT DOC ACCESS — NO LISTING)
     // =========================================================================
 
     match /duel_rooms/{roomId} {
-      allow get: if isSignedIn()
-        && isValidId(roomId)
-        && (
-          resource == null
-          || (existing().mode == 'friend' && existing().status == 'waiting')
-          || existing().hostId == request.auth.uid
-          || existing().guestId == request.auth.uid
-        );
-
+      allow get: if isValidId(roomId);
       allow list: if false;
 
-      allow create: if isVerified()
-        && isValidId(roomId)
+      allow create: if isValidId(roomId)
         && isValidDuelRoom(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -351,7 +239,6 @@ service cloud.firestore {
           (
             incoming().mode == 'friend'
             && incoming().status == 'waiting'
-            && incoming().hostId == request.auth.uid
             && incoming().guestId == ''
             && incoming().isRanked == false
           )
@@ -360,9 +247,8 @@ service cloud.firestore {
           (
             incoming().mode == 'ranked'
             && incoming().status == 'ready'
-            && incoming().guestId == request.auth.uid
-            && isValidId(incoming().hostId)
-            && incoming().hostId != request.auth.uid
+            && isValidId(incoming().guestId)
+            && incoming().hostId != incoming().guestId
           )
           ||
           // Action 3: Participant spawns an Unranked Rematch room
@@ -370,15 +256,12 @@ service cloud.firestore {
             incoming().mode == 'friend'
             && incoming().status == 'ready'
             && incoming().isRanked == false
-            && isValidId(incoming().hostId)
             && isValidId(incoming().guestId)
             && incoming().hostId != incoming().guestId
-            && (incoming().hostId == request.auth.uid || incoming().guestId == request.auth.uid)
           )
         );
 
-      allow update: if isVerified()
-        && isValidId(roomId)
+      allow update: if isValidId(roomId)
         && isValidDuelRoom(incoming())
         && existing().status != 'cancelled'
         && incoming().roomCode == existing().roomCode
@@ -396,12 +279,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Verified Guest joins a waiting Friend room
+          // Action 1: Guest joins a waiting Friend room (anti-self-join)
           (
             existing().status == 'waiting'
             && existing().guestId == ''
-            && incoming().guestId == request.auth.uid
-            && request.auth.uid != existing().hostId
+            && isValidId(incoming().guestId)
+            && incoming().guestId != existing().hostId
             && incoming().guestName.size() >= 1
             && isValidInstansiCode(incoming().guestInstansi)
             && incoming().status == 'ready'
@@ -410,18 +293,16 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 2: Host cancels own waiting Friend room
+          // Action 2: Host cancels waiting Friend room
           (
-            request.auth.uid == existing().hostId
-            && existing().status == 'waiting'
+            existing().status == 'waiting'
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
           ||
-          // Action 3: Participant advances round or marks room finished
+          // Action 3: Advance round or mark room finished
           (
-            (request.auth.uid == existing().hostId || request.auth.uid == existing().guestId)
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().status in ['playing', 'finished']
             && incoming().currentRound >= existing().currentRound
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -429,53 +310,50 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 4: Host submits own answer for current round
+          // Action 4: Host submits answer for current round
           (
-            request.auth.uid == existing().hostId
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'hostAnswers', 'status', 'updatedAt'
             ])
           )
           ||
-          // Action 5: Guest submits own answer for current round
+          // Action 5: Guest submits answer for current round
           (
-            request.auth.uid == existing().guestId
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'guestAnswers', 'status', 'updatedAt'
             ])
           )
           ||
-          // Action 6: Host sends own live quick reaction
+          // Action 6: Host sends live quick reaction
           (
-            request.auth.uid == existing().hostId
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['hostReaction', 'updatedAt'])
           )
           ||
-          // Action 7: Guest sends own live quick reaction
+          // Action 7: Guest sends live quick reaction
           (
-            request.auth.uid == existing().guestId
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestReaction', 'updatedAt'])
           )
           ||
-          // Action 8: Participant forfeits own side
+          // Action 8: Participant forfeits match
           (
-            (request.auth.uid == existing().hostId || request.auth.uid == existing().guestId)
-            && existing().status in ['ready', 'playing']
+            existing().status in ['ready', 'playing']
             && incoming().status == 'forfeited'
-            && incoming().forfeitedBy == request.auth.uid
+            && (
+              incoming().forfeitedBy == existing().hostId
+              || incoming().forfeitedBy == existing().guestId
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'forfeitedBy', 'updatedAt'])
           )
           ||
           // Action 9a: Host requests rematch
           (
-            request.auth.uid == existing().hostId
-            && existing().status in ['finished', 'forfeited']
+            existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && incoming().hostRematch == true
             && incoming().guestRematch == existing().guestRematch
@@ -485,8 +363,7 @@ service cloud.firestore {
           ||
           // Action 9b: Guest requests rematch
           (
-            request.auth.uid == existing().guestId
-            && existing().status in ['finished', 'forfeited']
+            existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && incoming().guestRematch == true
             && incoming().hostRematch == existing().hostRematch
@@ -499,10 +376,7 @@ service cloud.firestore {
             existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && existing().rematchRoomId == ''
-            && (
-              (request.auth.uid == existing().hostId && existing().guestRematch == true)
-              || (request.auth.uid == existing().guestId && existing().hostRematch == true)
-            )
+            && (existing().hostRematch == true || existing().guestRematch == true)
             && incoming().hostRematch == true
             && incoming().guestRematch == true
             && isValidId(incoming().rematchRoomId)
@@ -521,18 +395,15 @@ service cloud.firestore {
     // =========================================================================
 
     match /instansi_stats/{instansiCode} {
-      allow get: if isSignedIn() && isValidInstansiCode(instansiCode);
-      allow list: if isSignedIn()
-        && resource.data.elo >= 1000
+      allow get: if isValidInstansiCode(instansiCode);
+      allow list: if resource.data.elo >= 1000
         && request.query.limit <= 15;
 
-      allow create: if isVerified()
-        && isValidInstansiCode(instansiCode)
+      allow create: if isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidInstansiCode(instansiCode)
+      allow update: if isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().code == existing().code
         && incoming().updatedAt == request.time
@@ -554,66 +425,14 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. PLAYER PROFILES & MATCH HISTORY (STRICT OWNER-ONLY READ & WRITE)
+    // 4. UNUSED CLOUD PROFILES (DISABLED — PROFILES & HISTORY STAY LOCAL)
     // =========================================================================
 
     match /players/{playerId} {
-      allow get: if isOwner(playerId) && isValidId(playerId);
-      allow list: if false;
-
-      allow create: if isVerified()
-        && isOwner(playerId)
-        && isValidId(playerId)
-        && isValidPlayerProfile(incoming(), playerId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isVerified()
-        && isOwner(playerId)
-        && isValidId(playerId)
-        && isValidPlayerProfile(incoming(), playerId)
-        && incoming().playerId == existing().playerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          // Action 1: Targeted identity edit (nickname and/or instansi only)
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'nickname', 'instansiCode', 'updatedAt'
-          ])
-          ||
-          // Action 2: Post-match stats & challenge sync
-          (
-            incoming().gamesPlayed >= existing().gamesPlayed
-            && incoming().wins >= existing().wins
-            && incoming().draws >= existing().draws
-            && incoming().losses >= existing().losses
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
-              'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
-              'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
-              'updatedAt'
-            ])
-          )
-        );
-
-      allow delete: if false;
+      allow read, write: if false;
 
       match /history/{matchId} {
-        allow get: if isOwner(playerId) && isValidId(playerId) && isValidId(matchId);
-        allow list: if isOwner(playerId)
-          && isValidId(playerId)
-          && resource.data.playerId == request.auth.uid
-          && request.query.limit <= 20;
-
-        allow create: if isVerified()
-          && isOwner(playerId)
-          && isValidId(playerId)
-          && isValidId(matchId)
-          && isValidHistoryRecord(incoming(), playerId, matchId)
-          && incoming().createdAt == request.time
-          && existsAfter(/databases/$(database)/documents/players/$(playerId));
-
-        allow update, delete: if false;
+        allow read, write: if false;
       }
     }
   }
