@@ -1328,15 +1328,22 @@ export const FiguralStimulusView = memo(function FiguralStimulusView({
 }) {
   if (stimulus.layout === "analogy") {
     const labels = stimulus.labels ?? ["P", "Q", "R", "?"];
-    const size = compact ? "w-16 h-16 sm:w-20 sm:h-20" : "w-24 h-24 sm:w-28 sm:h-28";
+    const size = compact
+      ? "w-[52px] h-[52px] min-[390px]:w-[60px] min-[390px]:h-[60px] sm:w-20 sm:h-20"
+      : "w-24 h-24 sm:w-28 sm:h-28";
+    const opSize = compact ? "text-sm sm:text-xl" : "text-xl";
     return (
-      <div className={`flex flex-wrap items-center justify-center ${compact ? "gap-1.5 sm:gap-2.5" : "gap-2 sm:gap-3"}`}>
+      <div
+        className={`flex items-center justify-center ${
+          compact ? "flex-nowrap gap-1 sm:gap-2.5" : "flex-wrap gap-2 sm:gap-3"
+        }`}
+      >
         <TileFrame spec={stimulus.p} label={labels[0]} sizeClass={size} compact={compact} />
-        <span className="font-mono text-lg sm:text-xl font-black text-neutral-500">:</span>
+        <span className={`font-mono ${opSize} font-black text-neutral-500`}>:</span>
         <TileFrame spec={stimulus.q} label={labels[1]} sizeClass={size} compact={compact} />
-        <span className="font-mono text-lg sm:text-xl font-black text-[#2143d8] px-0.5">::</span>
+        <span className={`font-mono ${opSize} font-black text-[#2143d8] ${compact ? "px-0.5" : "px-1"}`}>::</span>
         <TileFrame spec={stimulus.r} label={labels[2]} sizeClass={size} compact={compact} />
-        <span className="font-mono text-lg sm:text-xl font-black text-neutral-500">:</span>
+        <span className={`font-mono ${opSize} font-black text-neutral-500`}>:</span>
         <TileFrame spec={null} label={labels[3]} sizeClass={size} compact={compact} />
       </div>
     );
@@ -1367,19 +1374,28 @@ export const FiguralStimulusView = memo(function FiguralStimulusView({
 
   if (stimulus.layout === "serial") {
     const dense = stimulus.frames.length >= 5;
+    const keepOneRow = compact && stimulus.frames.length <= 4;
     const size = compact
       ? dense
-        ? "w-12 h-12 sm:w-[60px] sm:h-[60px]"
-        : "w-14 h-14 sm:w-[68px] sm:h-[68px]"
+        ? "w-[44px] h-[44px] min-[390px]:w-[50px] min-[390px]:h-[50px] sm:w-[60px] sm:h-[60px]"
+        : "w-[48px] h-[48px] min-[390px]:w-[56px] min-[390px]:h-[56px] sm:w-[68px] sm:h-[68px]"
       : dense
       ? "w-16 h-16 sm:w-22 sm:h-22"
       : "w-20 h-20 sm:w-24 sm:h-24";
     return (
-      <div className={`flex flex-wrap items-center justify-center ${compact ? "gap-1 sm:gap-2" : "gap-1.5 sm:gap-2.5"}`}>
+      <div
+        className={`flex items-center justify-center ${
+          keepOneRow
+            ? "flex-nowrap gap-0.5 sm:gap-2"
+            : compact
+            ? "flex-wrap gap-1 sm:gap-2"
+            : "flex-wrap gap-1.5 sm:gap-2.5"
+        }`}
+      >
         {stimulus.frames.map((frame, i) => (
-          <div key={i} className={`flex items-center ${compact ? "gap-1 sm:gap-1.5" : "gap-1.5 sm:gap-2"}`}>
+          <div key={i} className={`flex items-center ${compact ? "gap-0.5 sm:gap-1.5" : "gap-1.5 sm:gap-2"}`}>
             <TileFrame spec={frame} label={`${i + 1}`} sizeClass={size} compact={compact} />
-            <span className="font-mono text-sm sm:text-base font-black text-neutral-500">→</span>
+            <span className="font-mono text-xs sm:text-base font-black text-neutral-500">→</span>
           </div>
         ))}
         <TileFrame spec={null} label={stimulus.askLabel ?? "?"} sizeClass={size} compact={compact} />
@@ -1393,7 +1409,7 @@ export const FiguralStimulusView = memo(function FiguralStimulusView({
         <TileFrame
           key={idx}
           spec={cell}
-          sizeClass={compact ? "w-16 h-16 sm:w-[72px] sm:h-[72px]" : "w-20 h-20 sm:w-24 sm:h-24"}
+          sizeClass={compact ? "figural-matrix-cell w-16 h-16 sm:w-[70px] sm:h-[70px]" : "w-20 h-20 sm:w-24 sm:h-24"}
           compact={compact}
         />
       ))}

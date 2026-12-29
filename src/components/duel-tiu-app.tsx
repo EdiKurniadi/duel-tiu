@@ -257,7 +257,7 @@ const QuestionStage = memo(function QuestionStage({
 }) {
   return (
     <div
-      className={`select-none flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-2 py-1 ${
+      className={`select-none arena-scroll flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-2 py-1 ${
         darkCards
           ? "text-[#fffdf8]"
           : "my-1 rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-4 text-[#10100f] shadow-lg"
@@ -3507,7 +3507,7 @@ export function DuelTiuApp() {
         {phase === "summary" && lastMatchSummary && opponent && (
           <div className="mx-auto max-w-3xl space-y-4 animate-fade-up">
             {/* 2-Side Result Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+            <div className="flex flex-col items-center gap-4 pt-2 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
               <div>
                 <h1 className="text-3xl font-black tracking-tight text-[#fffdf8] sm:text-4xl">
                   {lastMatchSummary.forfeited
@@ -3527,15 +3527,15 @@ export function DuelTiuApp() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex w-full items-center justify-center gap-4 sm:w-auto sm:justify-end">
                 <InstansiBadge instansi={playerInstansi} size="md" />
-                <div className="text-center">
+                <div className="min-w-[112px] text-center">
                   <p className="text-3xl font-black tracking-tight text-[#fffdf8] tabular-nums sm:text-4xl leading-none">
                     {lastMatchSummary.playerPoints}
                     <span className="mx-1.5 text-[#dce5ff]/45">–</span>
                     {lastMatchSummary.opponentPoints}
                   </p>
-                  <p className="mt-0.5 text-[11px] font-semibold text-[#dce5ff]/60">poin</p>
+                  <p className="mt-1 text-[11px] font-semibold text-[#dce5ff]/60">poin</p>
                 </div>
                 <InstansiBadge instansi={opponent.instansi} size="md" />
               </div>
@@ -3543,11 +3543,11 @@ export function DuelTiuApp() {
 
             {/* Single-Row Full-Width Rating Strip (matching Photo 2) */}
             {lastMatchSummary.isRanked ? (
-              <div className="rounded-2xl border border-[#243980] bg-[#101b42]/92 px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex flex-1 items-center gap-3.5 min-w-[240px]">
+              <div className="rounded-2xl border border-[#243980] bg-[#101b42]/92 px-4 py-4 sm:px-5">
+                <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                  <div className="flex flex-1 items-center gap-3 min-w-0">
                     <span
-                      className={`inline-flex h-8 min-w-[46px] items-center justify-center rounded-full px-3 text-sm font-black tabular-nums ${
+                      className={`inline-flex h-8 min-w-[46px] shrink-0 items-center justify-center rounded-full px-3 text-sm font-black tabular-nums ${
                         lastMatchSummary.eloDelta >= 0
                           ? "bg-[#d6ff43] text-[#09112b]"
                           : "bg-[#e43d2f] text-[#fffdf8]"
@@ -3555,11 +3555,11 @@ export function DuelTiuApp() {
                     >
                       {formatSigned(lastMatchSummary.eloDelta)}
                     </span>
-                    <span className="text-2xl font-black text-[#fffdf8] tabular-nums">
+                    <span className="text-2xl font-black text-[#fffdf8] tabular-nums shrink-0">
                       {state.elo}
                     </span>
-                    <div className="flex-1 min-w-[140px]">
-                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold">
                         <span className="text-[#d6ff43]">
                           {tierInfo.name}
                           {tierInfo.nextTierName
@@ -3580,14 +3580,22 @@ export function DuelTiuApp() {
                       </div>
                     </div>
                   </div>
-                  <div className="text-right text-xs text-[#dce5ff]/70 tabular-nums">
-                    <p>Rating lawan {opponent.elo}</p>
-                    <p className="mt-0.5 font-semibold">
-                      {playerInstansi.shortName}{" "}
-                      <span className={lastMatchSummary.instansiDelta >= 0 ? "text-[#d6ff43]" : "text-[#ff8b80]"}>
+                  <div className="flex w-full items-center justify-between gap-3 border-t border-[#dce5ff]/12 pt-3 text-xs tabular-nums sm:w-auto sm:shrink-0 sm:flex-col sm:items-end sm:justify-center sm:gap-1.5 sm:border-t-0 sm:border-l sm:border-[#dce5ff]/12 sm:pt-0 sm:pl-5">
+                    <span className="text-[#dce5ff]/75">
+                      Rating lawan <strong className="font-bold text-[#fffdf8]">{opponent.elo}</strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#dce5ff]/15 bg-[#09112b]/70 px-2.5 py-0.5 font-semibold text-[#dce5ff]">
+                      <span>{playerInstansi.shortName}</span>
+                      <span
+                        className={
+                          lastMatchSummary.instansiDelta >= 0
+                            ? "font-black text-[#d6ff43]"
+                            : "font-black text-[#ff8b80]"
+                        }
+                      >
                         {formatSigned(lastMatchSummary.instansiDelta)}
                       </span>
-                    </p>
+                    </span>
                   </div>
                 </div>
               </div>
