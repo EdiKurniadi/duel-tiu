@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { User } from "firebase/auth";
 import {
   AlertTriangle,
   Award,
@@ -12,7 +11,6 @@ import {
   Globe2,
   Grid3X3,
   Loader2,
-  LogIn,
   LogOut,
   Music,
   Pencil,
@@ -79,11 +77,6 @@ import {
   type DuelTopicFilter,
 } from "@/lib/duel-tiu-pool";
 import {
-  signInWithGoogle,
-  signOutAccount,
-  subscribeAuthState,
-} from "@/lib/firebase";
-import {
   playCountdownTickSound,
   playLockAnswerSound,
   playMatchFoundSound,
@@ -106,8 +99,6 @@ import {
   createLiveFriendRoom,
   fetchInstansiLeaderboardPage,
   fetchLobbyTopInstansi,
-  fetchPlayerHistoryPage,
-  fetchPlayerProfileFromCloud,
   forfeitLiveRoom,
   joinLiveFriendRoom,
   normalizeFriendRoomCode,
@@ -118,8 +109,6 @@ import {
   submitLiveRoomAnswer,
   subscribeDuelRoom,
   subscribeQueueTicket,
-  syncPlayerProfileToCloud,
-  updatePlayerIdentityFields,
   type DuelRoomDoc,
   type FirestoreCursor,
   type InstansiMatchDelta,
@@ -392,18 +381,10 @@ export function DuelTiuApp() {
   const [hydrated, setHydrated] = useState(false);
   const [globalSynced, setGlobalSynced] = useState(false);
 
-  // Firebase Auth state (strictly gates all Firestore operations)
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  // On-demand pagination state for Peringkat & Riwayat Duel
+  // On-demand pagination state for Peringkat Instansi
   const [leaderboardHasMore, setLeaderboardHasMore] = useState(false);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardFetchedCount, setLeaderboardFetchedCount] = useState(0);
-  const [historyHasMore, setHistoryHasMore] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("main");
   const [phase, setPhase] = useState<ScreenPhase>("lobby");
@@ -503,14 +484,10 @@ export function DuelTiuApp() {
   const lastOppReactionSeqRef = useRef<number>(0);
   const liveOppAnswersRef = useRef<Record<string, RoomAnswerRecord>>({});
 
-  const authUserRef = useRef<User | null>(null);
-  const cleanupAllRealtimeRef = useRef<(() => void) | null>(null);
   const lobbyFetchedAtRef = useRef<number>(0);
   const lobbyInstansiRef = useRef<string>("");
   const leaderboardLoadedRef = useRef<boolean>(false);
   const leaderboardCursorRef = useRef<FirestoreCursor>(null);
-  const historyLoadedUidRef = useRef<string | null>(null);
-  const historyCursorRef = useRef<FirestoreCursor>(null);
 
   // State mirror refs (prevent stale closures inside timers, visibilitychange & snapshots)
   const stateRef = useRef<DuelState>(state);
@@ -530,9 +507,6 @@ export function DuelTiuApp() {
   const prefsRef = useRef(state.prefs);
 
   // Sync refs
-  useEffect(() => {
-    authUserRef.current = authUser;
-  }, [authUser]);
   useEffect(() => {
     stateRef.current = state;
     prefsRef.current = state.prefs;
@@ -583,7 +557,7 @@ export function DuelTiuApp() {
     document.documentElement.classList.toggle("calm", state.prefs.fewerAnimations);
   }, [state.prefs.fewerAnimations]);
 
-  // Hydrate from localStorage + check ?ruang= + subscribe to Firebase Auth state
+  // Hydrate from localStorage + check ?ruang= invite link
   useEffect(() => {
     const loaded = readDuelState();
     setState(loaded);
@@ -611,72 +585,11 @@ export function DuelTiuApp() {
     } catch {
       // Ignore URL parse issues
     }
-
-    const unsubAuth = subscribeAuthState((user) => {
-      setAuthUser(user);
-      authUserRef.current = user;
-      setAuthReady(true);
-      setAuthError(null);
-
-      if (!user) {
-        cleanupAllRealtimeRef.current?.();
-        setGlobalSynced(false);
-        lobbyFetchedAtRef.current = 0;
-        lobbyInstansiRef.current = "";
-        leaderboardLoadedRef.current = false;
-        leaderboardCursorRef.current = null;
-        setLeaderboardHasMore(false);
-        setLeaderboardFetchedCount(0);
-        historyLoadedUidRef.current = null;
-        historyCursorRef.current = null;
-        setHistoryHasMore(false);
-      }
-    });
-
-    return () => {
-      unsubAuth();
-    };
   }, []);
 
-  // Auth-gated 1-doc cloud profile hydration (does NOT eagerly read history subcollection)
+  // On-Demand Top-5 Lobby Leaderboard fetch (5-6 docs max, 60s cache)
   useEffect(() => {
-    if (!hydrated || !authReady || !authUser) return;
-    let cancelled = false;
-
-    void fetchPlayerProfileFromCloud(authUser.uid)
-      .then((profile) => {
-        if (cancelled) return;
-        const cur = stateRef.current;
-        if (!profile) {
-          if (cur.hasOnboarded) {
-            void syncPlayerProfileToCloud(cur);
-          }
-          return;
-        }
-        setState((prev) => {
-          const useCloudStats = (profile.gamesPlayed ?? 0) >= prev.gamesPlayed;
-          return {
-            ...prev,
-            ...(useCloudStats ? profile : {}),
-            hasOnboarded: true,
-          };
-        });
-        if (profile.nickname) {
-          setNicknameDraft(profile.nickname);
-        }
-      })
-      .catch(() => {
-        // Handled by handleFirestoreError
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated, authReady, authUser]);
-
-  // Auth-gated On-Demand Top-5 Lobby Leaderboard fetch (5-6 docs max, 60s cache)
-  useEffect(() => {
-    if (!authReady || !authUser || phase !== "lobby" || activeTab !== "main") return;
+    if (!hydrated || phase !== "lobby" || activeTab !== "main") return;
     const now = Date.now();
     const isFresh =
       now - lobbyFetchedAtRef.current < 60_000 &&
@@ -707,11 +620,11 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, authUser, phase, activeTab, state.instansiCode]);
+  }, [hydrated, phase, activeTab, state.instansiCode]);
 
-  // Auth-gated Paginated Peringkat Tab fetch (10 docs per page)
+  // Paginated Peringkat Tab fetch (10 docs per page)
   useEffect(() => {
-    if (!authReady || !authUser || phase !== "lobby" || activeTab !== "peringkat") return;
+    if (!hydrated || phase !== "lobby" || activeTab !== "peringkat") return;
     if (leaderboardLoadedRef.current) return;
 
     let cancelled = false;
@@ -744,42 +657,7 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, authUser, phase, activeTab]);
-
-  // Auth-gated Lazy-Loaded Paginated History fetch (only when opening Statistik tab)
-  useEffect(() => {
-    if (!authReady || !authUser || phase !== "lobby" || activeTab !== "statistik") return;
-    if (historyLoadedUidRef.current === authUser.uid) return;
-
-    let cancelled = false;
-    setHistoryLoading(true);
-    void fetchPlayerHistoryPage({ uid: authUser.uid, cursor: null, pageSize: 10 })
-      .then(({ items, nextCursor, hasMore }) => {
-        if (cancelled) return;
-        historyLoadedUidRef.current = authUser.uid;
-        historyCursorRef.current = nextCursor;
-        setHistoryHasMore(hasMore);
-        if (items.length > 0) {
-          setState((prev) => {
-            const byId = new Map<string, MatchHistoryItem>();
-            for (const h of prev.history) byId.set(h.id, h);
-            for (const h of items) byId.set(h.id, h);
-            const merged = Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
-            return { ...prev, history: merged };
-          });
-        }
-      })
-      .catch(() => {
-        // Handled by handleFirestoreError
-      })
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, authUser, phase, activeTab]);
+  }, [hydrated, phase, activeTab]);
 
   // Persist to localStorage
   useEffect(() => {
@@ -883,37 +761,7 @@ export function DuelTiuApp() {
     setActiveRoomCode(null);
   }, [clearRoundTimers, clearSearchTimers, cleanupQueueOnly]);
 
-  useEffect(() => {
-    cleanupAllRealtimeRef.current = cleanupAllRealtime;
-  }, [cleanupAllRealtime]);
-
-  const handleSignInGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? "";
-      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
-        setAuthError("Gagal masuk dengan Google. Izinkan popup lalu coba lagi.");
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      cleanupAllRealtime();
-      await signOutAccount();
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [cleanupAllRealtime]);
-
   const handleRefreshLeaderboard = useCallback(async () => {
-    if (!authUserRef.current) return;
     setLeaderboardLoading(true);
     try {
       const { entries, fetchedCount, nextCursor, hasMore } = await fetchInstansiLeaderboardPage({
@@ -943,7 +791,7 @@ export function DuelTiuApp() {
   }, []);
 
   const handleLoadMoreLeaderboard = useCallback(async () => {
-    if (!authUserRef.current || !leaderboardCursorRef.current || leaderboardLoading) return;
+    if (!leaderboardCursorRef.current || leaderboardLoading) return;
     setLeaderboardLoading(true);
     try {
       const { entries, fetchedCount, nextCursor, hasMore } = await fetchInstansiLeaderboardPage({
@@ -968,34 +816,6 @@ export function DuelTiuApp() {
       setLeaderboardLoading(false);
     }
   }, [leaderboardLoading]);
-
-  const handleLoadMoreHistory = useCallback(async () => {
-    const uid = authUserRef.current?.uid;
-    if (!uid || !historyCursorRef.current || historyLoading) return;
-    setHistoryLoading(true);
-    try {
-      const { items, nextCursor, hasMore } = await fetchPlayerHistoryPage({
-        uid,
-        cursor: historyCursorRef.current,
-        pageSize: 10,
-      });
-      historyCursorRef.current = nextCursor;
-      setHistoryHasMore(hasMore);
-      if (items.length > 0) {
-        setState((prev) => {
-          const byId = new Map<string, MatchHistoryItem>();
-          for (const h of prev.history) byId.set(h.id, h);
-          for (const h of items) byId.set(h.id, h);
-          const merged = Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
-          return { ...prev, history: merged };
-        });
-      }
-    } catch {
-      // Handled by handleFirestoreError
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, [historyLoading]);
 
   useEffect(() => {
     return () => {
@@ -1276,32 +1096,27 @@ export function DuelTiuApp() {
       setState(nextState);
       stateRef.current = nextState;
 
-      // Single atomic Firestore transaction: profile + history + instansi_stats (auth-gated)
-      if (authUserRef.current) {
-        const instansiUpdates: InstansiMatchDelta[] = [];
-        if (ranked) {
-          instansiUpdates.push({
+      // Single atomic Firestore transaction updating instansi_stats after a Ranked match
+      if (ranked) {
+        const instansiUpdates: InstansiMatchDelta[] = [
+          {
             instansiCode: curState.instansiCode,
             eloDelta: instansiDelta,
             isWin: outcome === "win",
             correctAnswers: playerScore,
             totalQuestions: finalRecords.length,
+          },
+        ];
+        if (mode === "bot") {
+          instansiUpdates.push({
+            instansiCode: opp.instansi.code,
+            eloDelta: -Math.round(instansiDelta * 0.6),
+            isWin: outcome === "loss",
+            correctAnswers: oppScore,
+            totalQuestions: finalRecords.length,
           });
-          if (mode === "bot") {
-            instansiUpdates.push({
-              instansiCode: opp.instansi.code,
-              eloDelta: -Math.round(instansiDelta * 0.6),
-              isWin: outcome === "loss",
-              correctAnswers: oppScore,
-              totalQuestions: finalRecords.length,
-            });
-          }
         }
-        void commitMatchCompletion({
-          state: nextState,
-          historyItem,
-          instansiUpdates,
-        }).then(() => {
+        void commitMatchCompletion({ instansiUpdates }).then(() => {
           lobbyFetchedAtRef.current = 0;
           leaderboardLoadedRef.current = false;
         });
@@ -1813,7 +1628,7 @@ export function DuelTiuApp() {
         !finalizedMatchRef.current &&
         (phaseRef.current === "playing" || phaseRef.current === "matching")
       ) {
-        const myId = authUserRef.current?.uid ?? stateRef.current.guestId;
+        const myId = stateRef.current.guestId;
         if (room.forfeitedBy && room.forfeitedBy !== myId) {
           finalizeMatch(recordsRef.current, false, true);
         }
@@ -1947,13 +1762,6 @@ export function DuelTiuApp() {
       setPhase("searching");
       phaseRef.current = "searching";
 
-      const uid = authUserRef.current?.uid;
-      if (!uid) {
-        // Signed-out users seamlessly play locally against Elo-matched Rival AI (zero Firestore errors)
-        launchBotFallbackMatch(diff, top);
-        return;
-      }
-
       // Live elapsed timer for staged search UI
       const startedAt = Date.now();
       searchTickRef.current = window.setInterval(() => {
@@ -1962,7 +1770,7 @@ export function DuelTiuApp() {
 
       const cur = stateRef.current;
       const me = {
-        playerId: uid,
+        playerId: cur.guestId,
         nickname: cur.nickname,
         instansiCode: cur.instansiCode,
         elo: cur.elo,
@@ -2034,11 +1842,6 @@ export function DuelTiuApp() {
 
   // Create Live Friend Room (Host)
   const handleCreateFriendRoom = useCallback(async () => {
-    const uid = authUserRef.current?.uid;
-    if (!uid) {
-      setFriendError("Masuk dengan Google terlebih dahulu untuk membuat ruang live.");
-      return;
-    }
     warmUpAudio();
     setFriendBusy(true);
     setFriendError(null);
@@ -2049,7 +1852,7 @@ export function DuelTiuApp() {
     try {
       const { roomId, roomCode } = await createLiveFriendRoom({
         host: {
-          playerId: uid,
+          playerId: cur.guestId,
           nickname: cur.nickname,
           instansiCode: cur.instansiCode,
           elo: cur.elo,
@@ -2087,11 +1890,6 @@ export function DuelTiuApp() {
   // Join Live Friend Room (Guest)
   const handleJoinFriendRoom = useCallback(
     async (rawCodeOrUrl: string) => {
-      const uid = authUserRef.current?.uid;
-      if (!uid) {
-        setFriendError("Masuk dengan Google terlebih dahulu untuk bergabung ke ruang live.");
-        return;
-      }
       setFriendBusy(true);
       setFriendError(null);
 
@@ -2100,7 +1898,7 @@ export function DuelTiuApp() {
         const res = await joinLiveFriendRoom({
           rawCodeOrUrl,
           guest: {
-            playerId: uid,
+            playerId: cur.guestId,
             nickname: cur.nickname,
             instansiCode: cur.instansiCode,
             elo: cur.elo,
@@ -2226,7 +2024,7 @@ export function DuelTiuApp() {
       return;
     }
     if (activeRoomIdRef.current) {
-      void forfeitLiveRoom(activeRoomIdRef.current);
+      void forfeitLiveRoom(activeRoomIdRef.current, stateRef.current.guestId);
     }
     if (phase === "playing" && isRankedMatch) {
       finalizeMatch(recordsRef.current, true, false);
@@ -2240,13 +2038,7 @@ export function DuelTiuApp() {
 
   const handleSaveNickname = () => {
     const clean = nicknameDraft.trim().slice(0, 24) || "Pejuang SKD";
-    setState((prev) => {
-      const next = { ...prev, nickname: clean };
-      if (authUserRef.current) {
-        void updatePlayerIdentityFields(next, { nickname: clean });
-      }
-      return next;
-    });
+    setState((prev) => ({ ...prev, nickname: clean }));
     setNicknameDraft(clean);
     setEditingNickname(false);
   };
@@ -2395,18 +2187,12 @@ export function DuelTiuApp() {
   const handleCompleteOnboarding = (e?: React.FormEvent) => {
     e?.preventDefault();
     const finalName = onboardingName.trim().slice(0, 24) || generateRandomUsername();
-    setState((prev) => {
-      const next = {
-        ...prev,
-        hasOnboarded: true,
-        nickname: finalName,
-        instansiCode: onboardingInstansi,
-      };
-      if (authUserRef.current) {
-        void syncPlayerProfileToCloud(next);
-      }
-      return next;
-    });
+    setState((prev) => ({
+      ...prev,
+      hasOnboarded: true,
+      nickname: finalName,
+      instansiCode: onboardingInstansi,
+    }));
     setNicknameDraft(finalName);
     if (pendingRoomCode) {
       setShowFriendModal(true);
@@ -2558,28 +2344,8 @@ export function DuelTiuApp() {
             Lanjut &amp; Mulai Main
           </button>
 
-          {!authUser && (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => {
-                void handleSignInGoogle();
-              }}
-              className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[#dce5ff]/30 bg-[#0b1536] px-4 text-xs font-bold text-[#fffdf8] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
-            >
-              {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4 text-[#d6ff43]" />}
-              Masuk dengan Google (Online Ranked &amp; Sinkron Cloud)
-            </button>
-          )}
-
-          {authError && (
-            <p className="mt-2 text-center text-xs font-medium text-[#ff8b80]">{authError}</p>
-          )}
-
           <p className="mt-3 text-center text-[11px] text-[#dce5ff]/55">
-            {authUser
-              ? `Terhubung sebagai ${authUser.email ?? "Akun Google"} · Progresmu tersinkron aman.`
-              : "Bisa langsung latihan lokal atau masuk Google kapan saja untuk duel online & cloud."}
+            Progresmu tersimpan di perangkat ini · Langsung siap duel online &amp; lawan teman.
           </p>
         </form>
       </div>
@@ -2701,22 +2467,6 @@ export function DuelTiuApp() {
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              {authReady && !authUser && (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => {
-                    void handleSignInGoogle();
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d6ff43]/55 bg-[#d6ff43]/14 px-3 text-xs font-bold text-[#d6ff43] transition-colors hover:bg-[#d6ff43]/22 whitespace-nowrap cursor-pointer disabled:opacity-60"
-                  title="Masuk Google untuk Online Ranked, Lawan Teman, & Cloud Sync"
-                >
-                  {authBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
-                  <span className="hidden sm:inline">Masuk Google</span>
-                  <span className="sm:hidden">Masuk</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setShowDisplayModal(true)}
@@ -2895,18 +2645,13 @@ export function DuelTiuApp() {
               <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-xs text-[#dce5ff]/75">
                 <Globe2 className="h-3.5 w-3.5 text-[#5fd38a]" />
                 <span>
-                  {authUser
-                    ? globalSynced
-                      ? "Tersinkron cloud (Google) · Matchmaking online aktif"
-                      : "Terhubung Google · Siap matchmaking online"
-                    : "Mode latihan lokal · Masuk Google untuk Online & Cloud"}
+                  {globalSynced
+                    ? "Peringkat global tersinkron · Matchmaking online aktif"
+                    : "Mode Guest otomatis · Siap matchmaking online"}
                 </span>
                 <span className="text-[#dce5ff]/40">·</span>
                 <span>{INSTANSI_LIST.length} instansi SSCASN</span>
               </div>
-              {authError && (
-                <p className="mt-2 text-center text-xs font-medium text-[#ff8b80]">{authError}</p>
-              )}
             </section>
 
             {/* Right Sidebar Rail (clean light translucent cards matching Photo 3) */}
@@ -3045,27 +2790,23 @@ export function DuelTiuApp() {
                   </h1>
                   <p className="mt-1 text-sm text-[#dce5ff]/75">
                     {INSTANSI_LIST.length} instansi pusat SSCASN ·{" "}
-                    {authUser
-                      ? globalSynced
-                        ? `Tersinkron cloud (${leaderboardFetchedCount} dimuat) · Klik instansi untuk detail & Head-to-Head.`
-                        : "Memuat peringkat global dari cloud..."
-                      : "Data lokal · Masuk Google untuk menyinkronkan peringkat global."}
+                    {globalSynced
+                      ? `Tersinkron cloud (${leaderboardFetchedCount} dimuat) · Klik instansi untuk detail & Head-to-Head.`
+                      : "Memuat peringkat global dari cloud..."}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {authUser && (
-                    <button
-                      type="button"
-                      disabled={leaderboardLoading}
-                      onClick={() => {
-                        void handleRefreshLeaderboard();
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#243980] bg-[#0b1536] px-3 py-1.5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${leaderboardLoading ? "animate-spin" : ""}`} />
-                      Segarkan
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={leaderboardLoading}
+                    onClick={() => {
+                      void handleRefreshLeaderboard();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#243980] bg-[#0b1536] px-3 py-1.5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${leaderboardLoading ? "animate-spin" : ""}`} />
+                    Segarkan
+                  </button>
                   <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
                     {(
                       [
@@ -3211,7 +2952,7 @@ export function DuelTiuApp() {
                 })}
               </div>
 
-              {authUser && leaderboardHasMore && (
+              {leaderboardHasMore && (
                 <div className="mt-4 flex justify-center">
                   <button
                     type="button"
@@ -3402,19 +3143,6 @@ export function DuelTiuApp() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!authUser && (
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={() => {
-                        void handleSignInGoogle();
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#d6ff43] px-4 py-2 text-xs font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer disabled:opacity-60"
-                    >
-                      {authBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
-                      Masuk Google
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setShowInstansiModal(true)}
@@ -3465,14 +3193,8 @@ export function DuelTiuApp() {
             <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-extrabold text-[#fffdf8]">Riwayat Duel Terakhir</h2>
-                {historyLoading && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d6ff43]">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Memuat riwayat...
-                  </span>
-                )}
               </div>
-              {state.history.length === 0 && !historyLoading ? (
+              {state.history.length === 0 ? (
                 <p className="mt-4 rounded-2xl border border-dashed border-[#243980] bg-[#0b1536] p-6 text-center text-sm text-[#dce5ff]/65">
                   Belum ada riwayat pertandingan. Mulai duel pertamamu dari tab Main!
                 </p>
@@ -3547,25 +3269,6 @@ export function DuelTiuApp() {
                     );
                   })}
 
-                  {authUser && historyHasMore && (
-                    <div className="pt-3 flex justify-center">
-                      <button
-                        type="button"
-                        disabled={historyLoading}
-                        onClick={() => {
-                          void handleLoadMoreHistory();
-                        }}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#243980] bg-[#162456] px-5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
-                      >
-                        {historyLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4" />
-                        )}
-                        Muat riwayat lebih lama
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -4649,13 +4352,7 @@ export function DuelTiuApp() {
               <button
                 type="button"
                 onClick={() => {
-                  setState((prev) => {
-                    const next = { ...prev, instansiCode: instansiDetailObj.code };
-                    if (authUserRef.current) {
-                      void updatePlayerIdentityFields(next, { instansiCode: instansiDetailObj.code });
-                    }
-                    return next;
-                  });
+                  setState((prev) => ({ ...prev, instansiCode: instansiDetailObj.code }));
                   setSelectedInstansiDetail(null);
                 }}
                 className="w-full rounded-2xl bg-[#d6ff43] py-3 text-sm font-extrabold text-[#09112b] cursor-pointer"
@@ -4763,44 +4460,7 @@ export function DuelTiuApp() {
               </button>
             </div>
 
-            {/* Google Cloud Account section */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#dce5ff]/60">
-                  Akun Cloud &amp; Online
-                </p>
-                <p className="mt-0.5 truncate text-xs font-bold text-[#fffdf8]">
-                  {authUser ? authUser.email ?? "Terhubung dengan Google" : "Mode lokal (belum masuk)"}
-                </p>
-              </div>
-              {authUser ? (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => {
-                    void handleSignOut();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#e43d2f]/50 bg-[#e43d2f]/15 px-3 py-1.5 text-xs font-bold text-[#ff8b80] hover:bg-[#e43d2f]/25 whitespace-nowrap cursor-pointer disabled:opacity-60"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Keluar Akun
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => {
-                    void handleSignInGoogle();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#d6ff43] px-3 py-1.5 text-xs font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer disabled:opacity-60"
-                >
-                  {authBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
-                  Masuk Google
-                </button>
-              )}
-            </div>
-
-            <div className="mt-3 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
+            <div className="mt-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#dce5ff]/60">
                 Nama panggilan
               </p>
@@ -4878,13 +4538,7 @@ export function DuelTiuApp() {
                     key={item.code}
                     type="button"
                     onClick={() => {
-                      setState((prev) => {
-                        const next = { ...prev, instansiCode: item.code };
-                        if (authUserRef.current) {
-                          void updatePlayerIdentityFields(next, { instansiCode: item.code });
-                        }
-                        return next;
-                      });
+                      setState((prev) => ({ ...prev, instansiCode: item.code }));
                       setShowInstansiModal(false);
                     }}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
@@ -4924,11 +4578,6 @@ export function DuelTiuApp() {
           }}
           error={friendError}
           busy={friendBusy}
-          isSignedIn={Boolean(authUser)}
-          authBusy={authBusy}
-          onSignInGoogle={() => {
-            void handleSignInGoogle();
-          }}
           onCreateRoom={() => {
             void handleCreateFriendRoom();
           }}
