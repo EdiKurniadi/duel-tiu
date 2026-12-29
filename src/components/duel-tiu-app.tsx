@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Award,
@@ -81,6 +81,7 @@ import {
   playWrongSound,
   setSoundEnabled,
   setSoundVolume,
+  warmUpAudio,
 } from "@/lib/game-sound";
 import {
   advanceLiveRoomRound,
@@ -172,6 +173,183 @@ function formatSigned(val: number): string {
   return val > 0 ? `+${val}` : String(val);
 }
 
+const DuelTimerBar = memo(function DuelTimerBar({
+  roundKey,
+  startedAtMs,
+  limitMs,
+  isActive,
+}: {
+  roundKey: string;
+  startedAtMs: number;
+  limitMs: number;
+  isActive: boolean;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const secRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastSec = -1;
+    let lastDanger: boolean | null = null;
+
+    const updateFrame = () => {
+      const elapsed = Math.max(0, Date.now() - startedAtMs);
+      const left = Math.max(0, limitMs - elapsed);
+      const ratio = limitMs > 0 ? Math.max(0, Math.min(1, left / limitMs)) : 0;
+      const sec = Math.ceil(left / 1000);
+      const danger = isActive && left <= 5000;
+
+      if (barRef.current) {
+        barRef.current.style.transform = `scaleX(${ratio})`;
+        if (danger !== lastDanger) {
+          barRef.current.classList.toggle("bg-[#e43d2f]", danger);
+          barRef.current.classList.toggle("bg-[#fffdf8]", !danger);
+        }
+      }
+      if (secRef.current) {
+        if (sec !== lastSec) {
+          secRef.current.textContent = String(sec);
+          lastSec = sec;
+        }
+        if (danger !== lastDanger) {
+          secRef.current.classList.toggle("text-[#ff7a6e]", danger);
+          secRef.current.classList.toggle("text-[#fffdf8]", !danger);
+        }
+      }
+      lastDanger = danger;
+
+      if (isActive && left > 0) {
+        rafId = window.requestAnimationFrame(updateFrame);
+      }
+    };
+
+    updateFrame();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [roundKey, startedAtMs, limitMs, isActive]);
+
+  return (
+    <div className="mb-2.5 flex items-center gap-3">
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#fffdf8]/18">
+        <div
+          ref={barRef}
+          className="timer-bar-live h-full origin-left rounded-full bg-[#fffdf8]"
+          style={{ transform: "scaleX(1)" }}
+        />
+      </div>
+      <span
+        ref={secRef}
+        className="min-w-[26px] text-right font-mono text-sm font-black tabular-nums text-[#fffdf8]"
+      >
+        {Math.ceil(limitMs / 1000)}
+      </span>
+    </div>
+  );
+});
+
+const QuestionStage = memo(function QuestionStage({
+  question,
+  darkCards,
+}: {
+  question: DuelQuestion;
+  darkCards: boolean;
+}) {
+  return (
+    <div
+      className={`select-none flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-2 py-1 ${
+        darkCards
+          ? "text-[#fffdf8]"
+          : "my-1 rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-4 text-[#10100f] shadow-lg"
+      }`}
+    >
+      <div className="my-auto flex w-full flex-col items-center">
+        <div className="mx-auto w-full max-w-2xl text-center text-lg font-bold leading-relaxed sm:text-xl">
+          <MathText text={question.prompt} tone={darkCards ? "dark" : "light"} />
+        </div>
+
+        {/* Sequence (Pola Angka) */}
+        {question.sequence && (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {question.sequence.map((val, idx) => (
+              <span
+                key={idx}
+                className={`min-w-[48px] rounded-xl border px-3 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
+                  val === "?"
+                    ? "border-[#d6ff43] bg-[#d6ff43]/20 text-[#d6ff43]"
+                    : darkCards
+                    ? "border-[#dce5ff]/40 bg-[#0a1438]/75 text-[#fffdf8]"
+                    : "border-slate-300 bg-slate-50 text-slate-950"
+                }`}
+              >
+                {val}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Table (Pola Angka Matriks) */}
+        {question.table && (
+          <div className="mt-3 flex w-full justify-center overflow-x-auto">
+            <table className="mx-auto border-collapse border border-[#dce5ff]/45 text-center">
+              {question.table.headers && (
+                <thead>
+                  <tr>
+                    {question.table.headers.map((h, i) => (
+                      <th
+                        key={i}
+                        className={`border px-3.5 py-1.5 text-xs font-bold ${
+                          darkCards
+                            ? "border-[#dce5ff]/45 bg-[#1b2f73] text-[#d6ff43]"
+                            : "border-slate-400 bg-[#dce5ff] text-[#2143d8]"
+                        }`}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+              )}
+              <tbody>
+                {question.table.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {row.map((cell, cIdx) => {
+                      const isAsk = cell.trim() === "?";
+                      return (
+                        <td
+                          key={cIdx}
+                          className={`min-w-[50px] border px-4 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
+                            isAsk
+                              ? darkCards
+                                ? "border-[#d6ff43]/70 bg-[#d6ff43]/20 text-[#d6ff43]"
+                                : "border-slate-400 bg-[#d6ff43]/45 text-slate-950"
+                              : darkCards
+                              ? "border-[#dce5ff]/45 bg-[#0a1438]/75 text-[#fffdf8]"
+                              : "border-slate-400 bg-slate-50 text-slate-950"
+                          }`}
+                        >
+                          {cell}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Figural Stimulus (compact, unclipped, light inner surface) */}
+        {question.figuralStimulus && (
+          <div className="mt-2.5 flex shrink-0 justify-center rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-2 sm:p-2.5 shadow-sm">
+            <FiguralStimulusView stimulus={question.figuralStimulus} compact />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function DuelTiuApp() {
   const [state, setState] = useState<DuelState>(createDefaultDuelState);
   const [hydrated, setHydrated] = useState(false);
@@ -234,7 +412,7 @@ export function DuelTiuApp() {
   const [roundStage, setRoundStage] = useState<RoundStage>("active");
   const [playerPick, setPlayerPick] = useState<PlayerPickState | null>(null);
   const [oppPick, setOppPick] = useState<OppPickState | null>(null);
-  const [remainingMs, setRemainingMs] = useState(45000);
+  const [roundStartedAtMs, setRoundStartedAtMs] = useState(() => Date.now());
   const [records, setRecords] = useState<ActiveAnswerRecord[]>([]);
   const [lastMatchSummary, setLastMatchSummary] = useState<MatchHistoryItem | null>(null);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
@@ -437,7 +615,7 @@ export function DuelTiuApp() {
 
   const clearRoundTimers = useCallback(() => {
     if (timerRef.current) {
-      window.clearInterval(timerRef.current);
+      window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     if (oppTimeoutRef.current) {
@@ -904,8 +1082,9 @@ export function DuelTiuApp() {
       oppPickRef.current = null;
       setRoundStage("active");
       roundStageRef.current = "active";
-      setRemainingMs(limitMs);
-      qStartRef.current = Date.now();
+      const nowMs = Date.now();
+      setRoundStartedAtMs(nowMs);
+      qStartRef.current = nowMs;
 
       const isLiveHuman = Boolean(activeRoomIdRef.current);
 
@@ -945,66 +1124,58 @@ export function DuelTiuApp() {
         }
       }
 
-      timerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - qStartRef.current;
-        const left = Math.max(0, limitMs - elapsed);
-        setRemainingMs(left);
-        if (left <= 0) {
-          if (timerRef.current) {
-            window.clearInterval(timerRef.current);
-            timerRef.current = null;
-          }
-          if (roundStageRef.current !== "active") return;
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        if (roundStageRef.current !== "active") return;
 
-          const pFinal: PlayerPickState = playerPickRef.current ?? {
-            key: null,
-            timeMs: limitMs,
-            timedOut: true,
-          };
+        const pFinal: PlayerPickState = playerPickRef.current ?? {
+          key: null,
+          timeMs: limitMs,
+          timedOut: true,
+        };
 
-          if (activeRoomIdRef.current && activeRoomRoleRef.current && !playerPickRef.current) {
-            void submitLiveRoomAnswer({
-              roomId: activeRoomIdRef.current,
-              role: activeRoomRoleRef.current,
-              roundIdx: currentIdxRef.current,
-              answer: {
-                key: null,
-                isCorrect: false,
-                timeMs: limitMs,
-                points: 0,
-                base: 0,
-                speedBonus: 0,
-                isFast: false,
-                tabLeft: false,
-                timedOut: true,
-              },
-            });
-          }
-
-          let oFinal: OppPickState;
-          if (oppPickRef.current) {
-            oFinal = oppPickRef.current;
-          } else if (activeRoomIdRef.current) {
-            const liveAns = liveOppAnswersRef.current[String(currentIdxRef.current)];
-            oFinal = liveAns
-              ? {
-                  chosenKey: liveAns.key ?? "",
-                  isCorrect: liveAns.isCorrect,
-                  timeMs: liveAns.timeMs,
-                }
-              : { chosenKey: "", isCorrect: false, timeMs: limitMs };
-          } else {
-            const oEntry = oppPlanRef.current[currentIdxRef.current];
-            oFinal = {
-              chosenKey: oEntry?.chosenKey ?? "",
-              isCorrect: oEntry?.isCorrect ?? false,
+        if (activeRoomIdRef.current && activeRoomRoleRef.current && !playerPickRef.current) {
+          void submitLiveRoomAnswer({
+            roomId: activeRoomIdRef.current,
+            role: activeRoomRoleRef.current,
+            roundIdx: currentIdxRef.current,
+            answer: {
+              key: null,
+              isCorrect: false,
               timeMs: limitMs,
-            };
-          }
-
-          triggerRevealRound(pFinal, oFinal);
+              points: 0,
+              base: 0,
+              speedBonus: 0,
+              isFast: false,
+              tabLeft: false,
+              timedOut: true,
+            },
+          });
         }
-      }, 100);
+
+        let oFinal: OppPickState;
+        if (oppPickRef.current) {
+          oFinal = oppPickRef.current;
+        } else if (activeRoomIdRef.current) {
+          const liveAns = liveOppAnswersRef.current[String(currentIdxRef.current)];
+          oFinal = liveAns
+            ? {
+                chosenKey: liveAns.key ?? "",
+                isCorrect: liveAns.isCorrect,
+                timeMs: liveAns.timeMs,
+              }
+            : { chosenKey: "", isCorrect: false, timeMs: limitMs };
+        } else {
+          const oEntry = oppPlanRef.current[currentIdxRef.current];
+          oFinal = {
+            chosenKey: oEntry?.chosenKey ?? "",
+            isCorrect: oEntry?.isCorrect ?? false,
+            timeMs: limitMs,
+          };
+        }
+
+        triggerRevealRound(pFinal, oFinal);
+      }, limitMs);
     },
     [clearRoundTimers, triggerRevealRound]
   );
@@ -1023,6 +1194,7 @@ export function DuelTiuApp() {
       ) {
         return;
       }
+      warmUpAudio();
 
       const maxSec = DUEL_TIME_LIMIT_SEC[matchDiffRef.current];
       const limitMs = maxSec * 1000;
@@ -1393,6 +1565,7 @@ export function DuelTiuApp() {
   // Start Staged Online Ranked Matchmaking (with automatic Bot fallback)
   const startRankedMatch = useCallback(
     (overrideDiff?: DuelDifficulty, overrideTopic?: DuelTopicFilter) => {
+      warmUpAudio();
       const diff = overrideDiff ?? difficulty;
       const top = overrideTopic ?? topic;
       cleanupAllRealtime();
@@ -1497,6 +1670,7 @@ export function DuelTiuApp() {
 
   // Create Live Friend Room (Host)
   const handleCreateFriendRoom = useCallback(async () => {
+    warmUpAudio();
     setFriendBusy(true);
     setFriendError(null);
     cleanupAllRealtime();
@@ -1760,8 +1934,26 @@ export function DuelTiuApp() {
 
   const currentQuestion = questions[currentIdx] ?? null;
   const maxTimeSec = DUEL_TIME_LIMIT_SEC[matchDifficulty];
-  const timerPct = Math.max(0, Math.min(100, (remainingMs / (maxTimeSec * 1000)) * 100));
-  const timerDanger = remainingMs <= 5000;
+
+  // Preload opponent logo immediately so badges never flicker
+  useEffect(() => {
+    if (!opponent?.instansi?.logo) return;
+    const img = new Image();
+    img.decoding = "async";
+    img.src = `${import.meta.env.BASE_URL}${opponent.instansi.logo}`;
+  }, [opponent?.instansi?.logo]);
+
+  // Background idle preload for all 23 instansi logos
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      INSTANSI_LIST.forEach((inst) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = `${import.meta.env.BASE_URL}${inst.logo}`;
+      });
+    }, 1500);
+    return () => window.clearTimeout(id);
+  }, []);
   const playerLiveScore = records.filter((r) => r.isCorrect).length;
   const oppLiveScore = records.filter((r) => r.oppCorrect).length;
   const playerLivePoints = records.reduce((sum, r) => sum + r.playerPoints, 0);
@@ -3068,98 +3260,8 @@ export function DuelTiuApp() {
               </div>
             </div>
 
-            {/* MIDDLE: Centered Question, Table, Sequence, or Figural Stimulus */}
-            <div
-              className={`select-none flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-2 py-1 ${
-                darkCards
-                  ? "text-[#fffdf8]"
-                  : "my-1 rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-4 text-[#10100f] shadow-lg"
-              }`}
-            >
-              <div className="my-auto flex w-full flex-col items-center">
-              <div className="mx-auto w-full max-w-2xl text-center text-lg font-bold leading-relaxed sm:text-xl">
-                <MathText text={currentQuestion.prompt} tone={darkCards ? "dark" : "light"} />
-              </div>
-
-              {/* Sequence (Pola Angka) */}
-              {currentQuestion.sequence && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                  {currentQuestion.sequence.map((val, idx) => (
-                    <span
-                      key={idx}
-                      className={`min-w-[48px] rounded-xl border px-3 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
-                        val === "?"
-                          ? "border-[#d6ff43] bg-[#d6ff43]/20 text-[#d6ff43]"
-                          : darkCards
-                          ? "border-[#dce5ff]/40 bg-[#0a1438]/75 text-[#fffdf8]"
-                          : "border-slate-300 bg-slate-50 text-slate-950"
-                      }`}
-                    >
-                      {val}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Table (Pola Angka Matriks) */}
-              {currentQuestion.table && (
-                <div className="mt-3 flex w-full justify-center overflow-x-auto">
-                  <table className="mx-auto border-collapse border border-[#dce5ff]/45 text-center">
-                    {currentQuestion.table.headers && (
-                      <thead>
-                        <tr>
-                          {currentQuestion.table.headers.map((h, i) => (
-                            <th
-                              key={i}
-                              className={`border px-3.5 py-1.5 text-xs font-bold ${
-                                darkCards
-                                  ? "border-[#dce5ff]/45 bg-[#1b2f73] text-[#d6ff43]"
-                                  : "border-slate-400 bg-[#dce5ff] text-[#2143d8]"
-                              }`}
-                            >
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                    )}
-                    <tbody>
-                      {currentQuestion.table.rows.map((row, rIdx) => (
-                        <tr key={rIdx}>
-                          {row.map((cell, cIdx) => {
-                            const isAsk = cell.trim() === "?";
-                            return (
-                              <td
-                                key={cIdx}
-                                className={`min-w-[50px] border px-4 py-2 text-center font-mono text-base font-extrabold tabular-nums ${
-                                  isAsk
-                                    ? darkCards
-                                      ? "border-[#d6ff43]/70 bg-[#d6ff43]/20 text-[#d6ff43]"
-                                      : "border-slate-400 bg-[#d6ff43]/45 text-slate-950"
-                                    : darkCards
-                                    ? "border-[#dce5ff]/45 bg-[#0a1438]/75 text-[#fffdf8]"
-                                    : "border-slate-400 bg-slate-50 text-slate-950"
-                                }`}
-                              >
-                                {cell}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Figural Stimulus (compact, unclipped, light inner surface) */}
-              {currentQuestion.figuralStimulus && (
-                <div className="mt-2.5 flex shrink-0 justify-center rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-2 sm:p-2.5 shadow-sm">
-                  <FiguralStimulusView stimulus={currentQuestion.figuralStimulus} compact />
-                </div>
-              )}
-              </div>
-            </div>
+            {/* MIDDLE: Memoized Question, Table, Sequence, or Figural Stimulus */}
+            <QuestionStage question={currentQuestion} darkCards={darkCards} />
 
             {/* BOTTOM: Timer Bar ABOVE Options + 2×2 Grid + Quick Reactions (matching Photo 1) */}
             <div className="relative mx-auto w-full max-w-[640px] shrink-0 pb-1">
@@ -3216,24 +3318,13 @@ export function DuelTiuApp() {
                 )}
               </div>
 
-              {/* Timer bar right above options (exact Photo 1 placement) */}
-              <div className="mb-2.5 flex items-center gap-3">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#fffdf8]/18">
-                  <div
-                    className={`timer-bar-live h-full origin-left rounded-full transition-transform duration-100 ease-linear ${
-                      timerDanger && roundStage === "active" ? "bg-[#e43d2f]" : "bg-[#fffdf8]"
-                    }`}
-                    style={{ transform: `scaleX(${timerPct / 100})` }}
-                  />
-                </div>
-                <span
-                  className={`min-w-[26px] text-right font-mono text-sm font-black tabular-nums ${
-                    timerDanger && roundStage === "active" ? "text-[#ff7a6e]" : "text-[#fffdf8]"
-                  }`}
-                >
-                  {Math.ceil(remainingMs / 1000)}
-                </span>
-              </div>
+              {/* Timer bar right above options (zero-rerender rAF component) */}
+              <DuelTimerBar
+                roundKey={`${currentQuestion.id}-${roundStartedAtMs}`}
+                startedAtMs={roundStartedAtMs}
+                limitMs={maxTimeSec * 1000}
+                isActive={roundStage === "active"}
+              />
 
               {/* Options Grid (4 options A-D) */}
               {currentQuestion.figuralOptions ? (
@@ -3257,8 +3348,14 @@ export function DuelTiuApp() {
                         key={opt.key}
                         type="button"
                         disabled={!!playerPick || roundStage === "revealing"}
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !playerPick && roundStage === "active") {
+                            e.preventDefault();
+                            handleSelectAnswer(opt.key);
+                          }
+                        }}
                         onClick={() => handleSelectAnswer(opt.key)}
-                        className={`relative overflow-visible flex min-h-[82px] items-center justify-center rounded-xl border-2 bg-[#fffdf8] px-2 py-2 text-[#10100f] transition-all cursor-pointer disabled:cursor-default ${ring}`}
+                        className={`relative overflow-visible flex min-h-[82px] items-center justify-center rounded-xl border-2 bg-[#fffdf8] px-2 py-2 text-[#10100f] transition-[transform,background-color,border-color,opacity] duration-75 active:scale-[0.985] cursor-pointer disabled:cursor-default ${ring}`}
                       >
                         {roundStage === "revealing" && lastRoundRecord && (isPlayerPicked || isOppPicked) && (
                           <div
@@ -3328,8 +3425,14 @@ export function DuelTiuApp() {
                         key={opt.key}
                         type="button"
                         disabled={!!playerPick || roundStage === "revealing"}
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !playerPick && roundStage === "active") {
+                            e.preventDefault();
+                            handleSelectAnswer(opt.key);
+                          }
+                        }}
                         onClick={() => handleSelectAnswer(opt.key)}
-                        className={`relative overflow-visible flex min-h-[52px] items-center rounded-xl border-[1.5px] px-4 py-2.5 text-left text-sm sm:text-base font-bold transition-all cursor-pointer disabled:cursor-default ${style}`}
+                        className={`relative overflow-visible flex min-h-[52px] items-center rounded-xl border-[1.5px] px-4 py-2.5 text-left text-sm sm:text-base font-bold transition-[transform,background-color,border-color,opacity] duration-75 active:scale-[0.985] cursor-pointer disabled:cursor-default ${style}`}
                       >
                         {/* Floating capsule point pill on top-right edge (matching Photo 1) */}
                         {roundStage === "revealing" && lastRoundRecord && (isPlayerPicked || isOppPicked) && (

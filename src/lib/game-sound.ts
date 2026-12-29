@@ -598,4 +598,17 @@ export function getActiveBGMTrack(): BGMTrack | null {
   return activeBgmTrack;
 }
 
+/**
+ * Bangunkan AudioContext lebih awal pada interaksi pertama (klik tombol mulai/jawab)
+ * agar efek suara terasa instan tanpa jeda pada ronde pertama.
+ */
+export function warmUpAudio(): void {
+  if (!isSoundEnabled() || getSoundVolume() <= 0) return;
+  try {
+    getAudioContext();
+  } catch {
+    // Safe ignore
+  }
+}
+
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import type {
   FiguralAnimationSpec,
@@ -240,7 +240,7 @@ function renderCenteredShape(shape: FiguralShapeCode, tone: FiguralTone, scale =
   }
 }
 
-export function FiguralTileSvg({
+export const FiguralTileSvg = memo(function FiguralTileSvg({
   spec,
   className = "w-full h-full",
 }: {
@@ -1264,7 +1264,7 @@ export function FiguralTileSvg({
       {frameRing}
     </svg>
   );
-}
+});
 
 function TileFrame({
   spec,
@@ -1319,7 +1319,7 @@ function TileFrame({
   );
 }
 
-export function FiguralStimulusView({
+export const FiguralStimulusView = memo(function FiguralStimulusView({
   stimulus,
   compact = false,
 }: {
@@ -1399,7 +1399,7 @@ export function FiguralStimulusView({
       ))}
     </div>
   );
-}
+});
 
 export function FiguralAnimPlayer({
   anim,

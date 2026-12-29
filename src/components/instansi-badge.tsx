@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { Instansi } from "@/lib/duel-instansi";
 
-export function InstansiBadge({
+export const InstansiBadge = memo(function InstansiBadge({
   instansi,
   size = "md",
   mystery = false,
@@ -47,6 +47,7 @@ export function InstansiBadge({
           src={logoSrc}
           alt={mystery ? "Logo lawan acak" : `Logo ${instansi.shortName}`}
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className={`h-full w-full object-contain transition-opacity duration-300 ${
             mystery ? "opacity-35 blur-[1px]" : "opacity-100"
@@ -73,4 +74,4 @@ export function InstansiBadge({
       )}
     </div>
   );
-}
+});

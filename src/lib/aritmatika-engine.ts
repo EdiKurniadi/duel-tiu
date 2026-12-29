@@ -601,8 +601,8 @@ export function generateLevel3ComplexQuestion(): GameQuestion {
       const brutoPerBag = sample([40, 50, 60]);
       const taraPct = sample([2, 2.5, 4, 5]);
       const taraPerBag = (brutoPerBag * taraPct) / 100;
-      const netoPerBag = brutoPerBag - taraPerBag;
-      const totalNeto = numBags * netoPerBag;
+      const netoPerBag = Math.round((brutoPerBag - taraPerBag) * 100) / 100;
+      const totalNeto = Math.round(numBags * netoPerBag * 100) / 100;
 
       const hargaEceran = sample([12000, 13000, 14000, 15000, 16000]);
       const totalPenerimaan = totalNeto * hargaEceran;
