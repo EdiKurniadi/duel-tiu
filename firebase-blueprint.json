@@ -1,0 +1,510 @@
+{
+  "entities": {
+    "MatchmakingTicket": {
+      "title": "MatchmakingTicket",
+      "description": "Active ranked matchmaking queue entry waiting to be paired atomically into a live duel room.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 24,
+          "minLength": 1
+        },
+        "instansiCode": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "elo": {
+          "type": "number"
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["standard", "hots"]
+        },
+        "topic": {
+          "type": "string",
+          "enum": [
+            "campuran",
+            "hitung-cepat",
+            "deret",
+            "perbandingan",
+            "silogisme",
+            "figural",
+            "kecepatan",
+            "umur",
+            "cerita"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "matched", "cancelled"]
+        },
+        "roomId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "matchedBy": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "nickname",
+        "instansiCode",
+        "elo",
+        "difficulty",
+        "topic",
+        "status",
+        "roomId",
+        "matchedBy",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DuelRoom": {
+      "title": "DuelRoom",
+      "description": "Synchronized 1v1 live duel room for both Ranked matchmaking and Live Friend duels.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ranked", "friend"]
+        },
+        "isRanked": {
+          "type": "boolean"
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["standard", "hots"]
+        },
+        "topic": {
+          "type": "string",
+          "enum": [
+            "campuran",
+            "hitung-cepat",
+            "deret",
+            "perbandingan",
+            "silogisme",
+            "figural",
+            "kecepatan",
+            "umur",
+            "cerita"
+          ]
+        },
+        "seed": {
+          "type": "number"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "ready", "playing", "finished", "cancelled", "forfeited"]
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "maxLength": 24,
+          "minLength": 1
+        },
+        "hostInstansi": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "hostElo": {
+          "type": "number"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "guestInstansi": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "guestElo": {
+          "type": "number"
+        },
+        "currentRound": {
+          "type": "number"
+        },
+        "roundStartedAtMs": {
+          "type": "number"
+        },
+        "hostAnswers": {
+          "type": "object"
+        },
+        "guestAnswers": {
+          "type": "object"
+        },
+        "hostReaction": {
+          "type": "object"
+        },
+        "guestReaction": {
+          "type": "object"
+        },
+        "hostRematch": {
+          "type": "boolean"
+        },
+        "guestRematch": {
+          "type": "boolean"
+        },
+        "rematchRoomId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "forfeitedBy": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomCode",
+        "mode",
+        "isRanked",
+        "difficulty",
+        "topic",
+        "seed",
+        "questionCount",
+        "status",
+        "hostId",
+        "hostName",
+        "hostInstansi",
+        "hostElo",
+        "guestId",
+        "guestName",
+        "guestInstansi",
+        "guestElo",
+        "currentRound",
+        "roundStartedAtMs",
+        "hostAnswers",
+        "guestAnswers",
+        "hostReaction",
+        "guestReaction",
+        "hostRematch",
+        "guestRematch",
+        "rematchRoomId",
+        "forfeitedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstansiStat": {
+      "title": "InstansiStat",
+      "description": "Global real-time leaderboard statistics for one of the 23 SSCASN government ministries or agencies.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "elo": {
+          "type": "number"
+        },
+        "matches": {
+          "type": "number"
+        },
+        "wins": {
+          "type": "number"
+        },
+        "correctAnswers": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "elo",
+        "matches",
+        "wins",
+        "correctAnswers",
+        "totalQuestions",
+        "updatedAt"
+      ]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Guest player profile storing non-PII nickname, selected instansi, Elo ratings, streaks, challenges, and achievements.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 24,
+          "minLength": 1
+        },
+        "instansiCode": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "elo": {
+          "type": "number"
+        },
+        "gamesPlayed": {
+          "type": "number"
+        },
+        "wins": {
+          "type": "number"
+        },
+        "draws": {
+          "type": "number"
+        },
+        "losses": {
+          "type": "number"
+        },
+        "totalCorrect": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "currentStreak": {
+          "type": "number"
+        },
+        "bestStreak": {
+          "type": "number"
+        },
+        "topicElos": {
+          "type": "object"
+        },
+        "playedTopics": {
+          "type": "array"
+        },
+        "achievements": {
+          "type": "array"
+        },
+        "headToHead": {
+          "type": "object"
+        },
+        "daily": {
+          "type": "object"
+        },
+        "weekly": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "nickname",
+        "instansiCode",
+        "elo",
+        "gamesPlayed",
+        "wins",
+        "draws",
+        "losses",
+        "totalCorrect",
+        "totalQuestions",
+        "currentStreak",
+        "bestStreak",
+        "topicElos",
+        "playedTopics",
+        "achievements",
+        "headToHead",
+        "daily",
+        "weekly",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerMatchHistory": {
+      "title": "PlayerMatchHistory",
+      "description": "Compact match history record stored in a player's history subcollection.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["standard", "hots"]
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isRanked": {
+          "type": "boolean"
+        },
+        "forfeited": {
+          "type": "boolean"
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["online", "bot", "friend"]
+        },
+        "playerInstansi": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "opponentName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "opponentInstansi": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "opponentElo": {
+          "type": "number"
+        },
+        "playerScore": {
+          "type": "number"
+        },
+        "opponentScore": {
+          "type": "number"
+        },
+        "playerPoints": {
+          "type": "number"
+        },
+        "opponentPoints": {
+          "type": "number"
+        },
+        "playerTimeMs": {
+          "type": "number"
+        },
+        "opponentTimeMs": {
+          "type": "number"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["win", "draw", "loss"]
+        },
+        "eloDelta": {
+          "type": "number"
+        },
+        "instansiDelta": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "matchId",
+        "timestamp",
+        "difficulty",
+        "topic",
+        "isRanked",
+        "forfeited",
+        "matchMode",
+        "playerInstansi",
+        "opponentName",
+        "opponentInstansi",
+        "opponentElo",
+        "playerScore",
+        "opponentScore",
+        "playerPoints",
+        "opponentPoints",
+        "playerTimeMs",
+        "opponentTimeMs",
+        "outcome",
+        "eloDelta",
+        "instansiDelta",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/matchmaking_queue/{ticketId}": {
+      "schema": { "$ref": "#/entities/MatchmakingTicket" },
+      "description": "Active ranked matchmaking queue tickets with atomic claim transitions."
+    },
+    "/duel_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/DuelRoom" },
+      "description": "Live 1v1 duel rooms for both Ranked and Friend matches with deterministic question seeds."
+    },
+    "/instansi_stats/{instansiCode}": {
+      "schema": { "$ref": "#/entities/InstansiStat" },
+      "description": "Global real-time leaderboard statistics for the 23 SSCASN government institutions."
+    },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Non-PII guest player profiles synced across sessions."
+    },
+    "/players/{playerId}/history/{matchId}": {
+      "schema": { "$ref": "#/entities/PlayerMatchHistory" },
+      "description": "Per-player match history subcollection gated on parent player document existence."
+    }
+  }
+}

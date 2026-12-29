@@ -165,6 +165,7 @@ export interface MatchHistoryItem {
   topic: string;
   isRanked: boolean;
   forfeited?: boolean;
+  matchMode?: "online" | "bot" | "friend";
   playerInstansi: string;
   opponentName: string;
   opponentInstansi: string;
@@ -496,6 +497,34 @@ export function calculateQuestionPoints(
   return { total: base + speedBonus, base, speedBonus, isFast };
 }
 
+/**
+ * Penentu pemenang yang konsisten dengan papan skor Total Poin:
+ * 1. Status forfeit (keluar awal langsung kalah, lawan keluar langsung menang)
+ * 2. Total Poin lebih tinggi (100 poin dasar + hingga 50 bonus kecepatan per soal)
+ * 3. Tie-breaker: jumlah jawaban benar lebih banyak
+ * 4. Tie-breaker: total waktu jawab lebih cepat
+ */
+export function determineDuelOutcome(params: {
+  playerPoints: number;
+  opponentPoints: number;
+  playerScore: number;
+  opponentScore: number;
+  playerTimeMs: number;
+  opponentTimeMs: number;
+  forfeited?: boolean;
+  opponentForfeited?: boolean;
+}): "win" | "draw" | "loss" {
+  if (params.forfeited) return "loss";
+  if (params.opponentForfeited) return "win";
+  if (params.playerPoints > params.opponentPoints) return "win";
+  if (params.playerPoints < params.opponentPoints) return "loss";
+  if (params.playerScore > params.opponentScore) return "win";
+  if (params.playerScore < params.opponentScore) return "loss";
+  if (params.playerTimeMs < params.opponentTimeMs) return "win";
+  if (params.playerTimeMs > params.opponentTimeMs) return "loss";
+  return "draw";
+}
+
 // =========================================================================
 // DUAL ELO CALCULATOR (Placement 20 game K=40, lalu K=16, +50% HOTS, 2x leave)
 // =========================================================================
@@ -535,6 +564,7 @@ export function calculateDuelElo(params: {
     playerDelta = -1;
   }
 
+  instansiDelta = Math.max(-25, Math.min(25, instansiDelta));
   return { playerDelta, instansiDelta, isPlacement };
 }
 
@@ -624,7 +654,7 @@ export function planOpponentAnswers(params: {
     // Tambah sedikit pengaruh panjang teks soal
     const lenBoost = q.prompt ? Math.min(4500, Math.max(0, (q.prompt.length - 80) * 22)) : 0;
     const raw = minMs + bell * (maxMs - minMs) + lenBoost;
-    const hardCap = difficulty === "standard" ? 37500 : 82000;
+    const hardCap = difficulty === "standard" ? 41500 : 82000;
 
     return {
       chosenKey,

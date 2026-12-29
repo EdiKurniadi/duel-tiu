@@ -1,0 +1,494 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInstansiCode(code) {
+      return code is string && code.size() >= 2 && code.size() <= 32 && code.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff in ['standard', 'hots'];
+    }
+
+    function isValidTopic(topic) {
+      return topic is string && topic in [
+        'campuran',
+        'hitung-cepat',
+        'deret',
+        'perbandingan',
+        'silogisme',
+        'figural',
+        'kecepatan',
+        'umur',
+        'cerita'
+      ];
+    }
+
+    function isValidReaction(r) {
+      return r is map
+        && r.keys().hasAll(['text', 'seq'])
+        && r.keys().hasOnly(['text', 'seq'])
+        && r.text is string && r.text.size() <= 32
+        && r.seq is int && r.seq >= 0 && r.seq <= 1000000;
+    }
+
+    function isValidAnswersMap(ansMap) {
+      return ansMap is map
+        && ansMap.size() <= 5
+        && ansMap.keys().hasOnly(['0', '1', '2', '3', '4']);
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidMatchmakingTicket(data) {
+      return data.keys().hasAll([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'difficulty', 'topic',
+          'status', 'roomId', 'matchedBy', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'difficulty', 'topic',
+          'status', 'roomId', 'matchedBy', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.playerId) && data.playerId.size() <= 64
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
+        && isValidInstansiCode(data.instansiCode)
+        && data.elo is int && data.elo >= 100 && data.elo <= 4000
+        && isValidDifficulty(data.difficulty)
+        && isValidTopic(data.topic)
+        && data.status is string && data.status in ['waiting', 'matched', 'cancelled']
+        && data.roomId is string && data.roomId.size() <= 64
+        && data.matchedBy is string && data.matchedBy.size() <= 64
+        && data.expiresAtMs is int && data.expiresAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDuelRoom(data) {
+      return data.keys().hasAll([
+          'roomCode', 'mode', 'isRanked', 'difficulty', 'topic', 'seed', 'questionCount',
+          'status', 'hostId', 'hostName', 'hostInstansi', 'hostElo',
+          'guestId', 'guestName', 'guestInstansi', 'guestElo',
+          'currentRound', 'roundStartedAtMs', 'hostAnswers', 'guestAnswers',
+          'hostReaction', 'guestReaction', 'hostRematch', 'guestRematch',
+          'rematchRoomId', 'forfeitedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'mode', 'isRanked', 'difficulty', 'topic', 'seed', 'questionCount',
+          'status', 'hostId', 'hostName', 'hostInstansi', 'hostElo',
+          'guestId', 'guestName', 'guestInstansi', 'guestElo',
+          'currentRound', 'roundStartedAtMs', 'hostAnswers', 'guestAnswers',
+          'hostReaction', 'guestReaction', 'hostRematch', 'guestRematch',
+          'rematchRoomId', 'forfeitedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.roomCode is string && data.roomCode.size() <= 16
+        && data.mode is string && data.mode in ['ranked', 'friend']
+        && data.isRanked is bool
+        && isValidDifficulty(data.difficulty)
+        && isValidTopic(data.topic)
+        && data.seed is int && data.seed >= 1 && data.seed <= 2147483647
+        && data.questionCount is int && data.questionCount == 5
+        && data.status is string && data.status in ['waiting', 'ready', 'playing', 'finished', 'cancelled', 'forfeited']
+        && isValidId(data.hostId) && data.hostId.size() <= 64
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && isValidInstansiCode(data.hostInstansi)
+        && data.hostElo is int && data.hostElo >= 100 && data.hostElo <= 4000
+        && data.guestId is string && data.guestId.size() <= 64
+        && data.guestName is string && data.guestName.size() <= 24
+        && data.guestInstansi is string && data.guestInstansi.size() <= 32
+        && data.guestElo is int && data.guestElo >= 0 && data.guestElo <= 4000
+        && data.currentRound is int && data.currentRound >= 0 && data.currentRound <= 5
+        && data.roundStartedAtMs is int && data.roundStartedAtMs >= 0
+        && isValidAnswersMap(data.hostAnswers)
+        && isValidAnswersMap(data.guestAnswers)
+        && isValidReaction(data.hostReaction)
+        && isValidReaction(data.guestReaction)
+        && data.hostRematch is bool
+        && data.guestRematch is bool
+        && data.rematchRoomId is string && data.rematchRoomId.size() <= 64
+        && data.forfeitedBy is string && data.forfeitedBy.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstansiStat(data, instansiCode) {
+      return data.keys().hasAll([
+          'code', 'elo', 'matches', 'wins', 'correctAnswers', 'totalQuestions', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'elo', 'matches', 'wins', 'correctAnswers', 'totalQuestions', 'updatedAt'
+        ])
+        && data.code == instansiCode
+        && isValidInstansiCode(data.code)
+        && data.elo is int && data.elo >= 1000 && data.elo <= 3000
+        && data.matches is int && data.matches >= 0 && data.matches <= 10000000
+        && data.wins is int && data.wins >= 0 && data.wins <= 10000000
+        && data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= 50000000
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 50000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerProfile(data, playerId) {
+      return data.keys().hasAll([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
+          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
+          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
+          'createdAt', 'updatedAt'
+        ])
+        && data.playerId == playerId
+        && isValidId(data.playerId) && data.playerId.size() <= 64
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
+        && isValidInstansiCode(data.instansiCode)
+        && data.elo is int && data.elo >= 100 && data.elo <= 4000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 100000
+        && data.wins is int && data.wins >= 0 && data.wins <= 100000
+        && data.draws is int && data.draws >= 0 && data.draws <= 100000
+        && data.losses is int && data.losses >= 0 && data.losses <= 100000
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 500000
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500000
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 10000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
+        && data.topicElos is map && data.topicElos.size() <= 12
+        && data.playedTopics is list && data.playedTopics.size() <= 12
+        && (data.playedTopics.size() == 0 || data.playedTopics[0] is string)
+        && data.achievements is list && data.achievements.size() <= 20
+        && (data.achievements.size() == 0 || data.achievements[0] is string)
+        && data.headToHead is map && data.headToHead.size() <= 30
+        && data.daily is map && data.daily.size() <= 10
+        && data.weekly is map && data.weekly.size() <= 6
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryRecord(data, playerId, matchId) {
+      return data.keys().hasAll([
+          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic', 'isRanked', 'forfeited',
+          'matchMode', 'playerInstansi', 'opponentName', 'opponentInstansi', 'opponentElo',
+          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
+          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta', 'instansiDelta', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic', 'isRanked', 'forfeited',
+          'matchMode', 'playerInstansi', 'opponentName', 'opponentInstansi', 'opponentElo',
+          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
+          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta', 'instansiDelta', 'createdAt'
+        ])
+        && data.playerId == playerId
+        && data.matchId == matchId
+        && data.timestamp is int && data.timestamp > 0
+        && isValidDifficulty(data.difficulty)
+        && isValidTopic(data.topic)
+        && data.isRanked is bool
+        && data.forfeited is bool
+        && data.matchMode is string && data.matchMode in ['online', 'bot', 'friend']
+        && isValidInstansiCode(data.playerInstansi)
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 24
+        && isValidInstansiCode(data.opponentInstansi)
+        && data.opponentElo is int && data.opponentElo >= 100 && data.opponentElo <= 4000
+        && data.playerScore is int && data.playerScore >= 0 && data.playerScore <= 5
+        && data.opponentScore is int && data.opponentScore >= 0 && data.opponentScore <= 5
+        && data.playerPoints is int && data.playerPoints >= 0 && data.playerPoints <= 750
+        && data.opponentPoints is int && data.opponentPoints >= 0 && data.opponentPoints <= 750
+        && data.playerTimeMs is int && data.playerTimeMs >= 0 && data.playerTimeMs <= 600000
+        && data.opponentTimeMs is int && data.opponentTimeMs >= 0 && data.opponentTimeMs <= 600000
+        && data.outcome is string && data.outcome in ['win', 'draw', 'loss']
+        && data.eloDelta is int && data.eloDelta >= -150 && data.eloDelta <= 150
+        && data.instansiDelta is int && data.instansiDelta >= -30 && data.instansiDelta <= 30
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // STARTUP CONNECTION CHECK DOC
+    // =========================================================================
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // 1. MATCHMAKING QUEUE
+    // =========================================================================
+
+    match /matchmaking_queue/{ticketId} {
+      allow get: if isValidId(ticketId);
+      allow list: if resource.data.status == 'waiting' && request.query.limit <= 25;
+
+      allow create: if isValidId(ticketId)
+        && isValidMatchmakingTicket(incoming())
+        && incoming().status == 'waiting'
+        && incoming().roomId == ''
+        && incoming().matchedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(ticketId)
+        && isValidMatchmakingTicket(incoming())
+        && existing().status == 'waiting'
+        && incoming().createdAt == existing().createdAt
+        && incoming().playerId == existing().playerId
+        && incoming().difficulty == existing().difficulty
+        && incoming().topic == existing().topic
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Atomically claim ticket into a newly created live duel room
+          (
+            incoming().status == 'matched'
+            && isValidId(incoming().roomId)
+            && isValidId(incoming().matchedBy)
+            && incoming().matchedBy != existing().playerId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId', 'matchedBy', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId))
+          )
+          ||
+          // Action: Cancel searching ticket
+          (
+            incoming().status == 'cancelled'
+            && incoming().roomId == ''
+            && incoming().matchedBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(ticketId)
+        && existing().status != 'matched';
+    }
+
+    // =========================================================================
+    // 2. LIVE DUEL ROOMS (RANKED & FRIEND)
+    // =========================================================================
+
+    match /duel_rooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if resource.data.mode == 'friend' && resource.data.status == 'waiting' && request.query.limit <= 10;
+
+      allow create: if isValidId(roomId)
+        && isValidDuelRoom(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().currentRound == 0
+        && incoming().hostAnswers.size() == 0
+        && incoming().guestAnswers.size() == 0
+        && incoming().hostRematch == false
+        && incoming().guestRematch == false
+        && incoming().rematchRoomId == ''
+        && incoming().forfeitedBy == ''
+        && (
+          (incoming().mode == 'friend' && incoming().status == 'waiting' && incoming().guestId == '' && incoming().isRanked == false)
+          ||
+          (incoming().mode == 'ranked' && incoming().status == 'ready' && isValidId(incoming().guestId) && incoming().guestId != incoming().hostId)
+          ||
+          (incoming().mode == 'friend' && incoming().status == 'ready' && isValidId(incoming().guestId) && incoming().guestId != incoming().hostId && incoming().isRanked == false)
+        );
+
+      allow update: if isValidId(roomId)
+        && isValidDuelRoom(incoming())
+        && existing().status != 'cancelled'
+        && incoming().roomCode == existing().roomCode
+        && incoming().mode == existing().mode
+        && incoming().isRanked == existing().isRanked
+        && incoming().difficulty == existing().difficulty
+        && incoming().topic == existing().topic
+        && incoming().seed == existing().seed
+        && incoming().questionCount == existing().questionCount
+        && incoming().hostId == existing().hostId
+        && incoming().hostName == existing().hostName
+        && incoming().hostInstansi == existing().hostInstansi
+        && incoming().hostElo == existing().hostElo
+        && (existing().guestId == '' || incoming().guestId == existing().guestId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Guest joins a waiting Friend room
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && isValidId(incoming().guestId)
+            && incoming().guestId != existing().hostId
+            && incoming().guestName.size() >= 1
+            && isValidInstansiCode(incoming().guestInstansi)
+            && incoming().status == 'ready'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'guestInstansi', 'guestElo', 'status', 'roundStartedAtMs', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Host cancels waiting Friend room
+          (
+            existing().status == 'waiting'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 3: Start match or advance round / mark finished
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().status in ['playing', 'finished']
+            && incoming().currentRound >= existing().currentRound
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'currentRound', 'roundStartedAtMs', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 4: Host submits answer for current round
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().status in ['ready', 'playing']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostAnswers', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 5: Guest submits answer for current round
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().status in ['ready', 'playing']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestAnswers', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 6: Host sends live quick reaction
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostReaction', 'updatedAt'])
+          )
+          ||
+          // Action 7: Guest sends live quick reaction
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestReaction', 'updatedAt'])
+          )
+          ||
+          // Action 8: Forfeit match
+          (
+            existing().status in ['ready', 'playing']
+            && incoming().status == 'forfeited'
+            && (incoming().forfeitedBy == existing().hostId || incoming().forfeitedBy == existing().guestId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'forfeitedBy', 'updatedAt'])
+          )
+          ||
+          // Action 9: Rematch handshake after terminal match state
+          (
+            existing().status in ['finished', 'forfeited']
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostRematch', 'guestRematch', 'rematchRoomId', 'updatedAt'
+            ])
+            && (
+              incoming().rematchRoomId == ''
+              || (
+                isValidId(incoming().rematchRoomId)
+                && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().rematchRoomId))
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 3. GLOBAL INSTANSI LEADERBOARD STATS
+    // =========================================================================
+
+    match /instansi_stats/{instansiCode} {
+      allow get: if isValidInstansiCode(instansiCode);
+      allow list: if resource.data.elo >= 1000 && request.query.limit <= 30;
+
+      allow create: if isValidInstansiCode(instansiCode)
+        && isValidInstansiStat(incoming(), instansiCode)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidInstansiCode(instansiCode)
+        && isValidInstansiStat(incoming(), instansiCode)
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time
+        && incoming().elo >= existing().elo - 25
+        && incoming().elo <= existing().elo + 25
+        && incoming().matches >= existing().matches
+        && incoming().matches <= existing().matches + 1
+        && incoming().wins >= existing().wins
+        && incoming().wins <= existing().wins + 1
+        && incoming().correctAnswers >= existing().correctAnswers
+        && incoming().correctAnswers <= existing().correctAnswers + 5
+        && incoming().totalQuestions >= existing().totalQuestions
+        && incoming().totalQuestions <= existing().totalQuestions + 5
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'elo', 'matches', 'wins', 'correctAnswers', 'totalQuestions', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 4. GUEST PLAYER PROFILES & MATCH HISTORY SUBCOLLECTION
+    // =========================================================================
+
+    match /players/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if false;
+
+      allow create: if isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+          'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
+          'topicElos', 'playedTopics', 'achievements', 'headToHead', 'daily', 'weekly',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /history/{matchId} {
+        allow get: if isValidId(playerId) && isValidId(matchId);
+        allow list: if isValidId(playerId) && resource.data.playerId == playerId && request.query.limit <= 30;
+
+        allow create: if isValidId(playerId)
+          && isValidId(matchId)
+          && isValidHistoryRecord(incoming(), playerId, matchId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/players/$(playerId));
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
