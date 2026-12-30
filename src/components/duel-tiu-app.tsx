@@ -72,7 +72,9 @@ import {
   planOpponentAnswers,
   readDuelState,
   saveDuelState,
+  SEEDED_INDIVIDUAL_LEADERBOARD,
   type DuelState,
+  type IndividualRankEntry,
   type Instansi,
   type InstansiGroup,
   type MatchHistoryItem,
@@ -107,6 +109,7 @@ import {
   cancelQueueTicket,
   commitMatchCompletion,
   createLiveFriendRoom,
+  fetchIndividualLeaderboardPage,
   fetchInstansiLeaderboardPage,
   fetchLobbyTopInstansi,
   forfeitLiveRoom,
@@ -120,6 +123,7 @@ import {
   submitLiveRoomAnswer,
   subscribeDuelRoom,
   subscribeQueueTicket,
+  syncPlayerLeaderboardProfile,
   type DuelRoomDoc,
   type FirestoreCursor,
   type InstansiMatchDelta,
@@ -429,10 +433,19 @@ export function DuelTiuApp() {
 
   const isOnline = isNetworkOnline && globalSynced;
 
-  // On-demand pagination state for Peringkat Instansi
+  // On-demand pagination state for Peringkat Instansi & Individu
   const [leaderboardHasMore, setLeaderboardHasMore] = useState(false);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardFetchedCount, setLeaderboardFetchedCount] = useState(0);
+
+  const [rankMode, setRankMode] = useState<"instansi" | "individu">("instansi");
+  const [sidebarRankMode, setSidebarRankMode] = useState<"instansi" | "individu">("instansi");
+  const [indivCloudEntries, setIndivCloudEntries] = useState<Record<string, IndividualRankEntry>>({});
+  const [indivLoading, setIndivLoading] = useState(false);
+  const [indivSynced, setIndivSynced] = useState(false);
+  const [indivHasMore, setIndivHasMore] = useState(false);
+  const [indivSearch, setIndivSearch] = useState("");
+  const [indivScope, setIndivScope] = useState<"semua" | "instansiku">("semua");
 
   const [activeTab, setActiveTab] = useState<NavTab>("main");
   const [phase, setPhase] = useState<ScreenPhase>("lobby");
@@ -539,6 +552,8 @@ export function DuelTiuApp() {
   const lobbyInstansiRef = useRef<string>("");
   const leaderboardLoadedRef = useRef<boolean>(false);
   const leaderboardCursorRef = useRef<FirestoreCursor>(null);
+  const indivLoadedRef = useRef<boolean>(false);
+  const indivCursorRef = useRef<FirestoreCursor>(null);
 
   // State mirror refs (prevent stale closures inside timers, visibilitychange & snapshots)
   const stateRef = useRef<DuelState>(state);
@@ -682,7 +697,7 @@ export function DuelTiuApp() {
 
   // Paginated Peringkat Tab fetch (10 docs per page)
   useEffect(() => {
-    if (!hydrated || phase !== "lobby" || activeTab !== "peringkat") return;
+    if (!hydrated || phase !== "lobby" || activeTab !== "peringkat" || rankMode !== "instansi") return;
     if (leaderboardLoadedRef.current) return;
 
     let cancelled = false;
@@ -715,7 +730,39 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, phase, activeTab]);
+  }, [hydrated, phase, activeTab, rankMode]);
+
+  // On-demand Peringkat Individu fetch (best-effort cloud + seeded fallback)
+  useEffect(() => {
+    if (!hydrated || phase !== "lobby") return;
+    const needIndiv =
+      (activeTab === "peringkat" && rankMode === "individu") ||
+      (activeTab === "main" && sidebarRankMode === "individu");
+    if (!needIndiv || indivLoadedRef.current) return;
+
+    let cancelled = false;
+    setIndivLoading(true);
+    void fetchIndividualLeaderboardPage({ cursor: null, pageSize: 20 })
+      .then(({ entries, nextCursor, hasMore, synced }) => {
+        if (cancelled) return;
+        indivLoadedRef.current = true;
+        indivCursorRef.current = nextCursor;
+        setIndivHasMore(hasMore);
+        setIndivSynced(synced);
+        if (entries.length > 0) {
+          const map: Record<string, IndividualRankEntry> = {};
+          for (const e of entries) map[e.playerId] = e;
+          setIndivCloudEntries((prev) => ({ ...prev, ...map }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIndivLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, phase, activeTab, rankMode, sidebarRankMode]);
 
   // Persist to localStorage
   useEffect(() => {
@@ -870,6 +917,48 @@ export function DuelTiuApp() {
       setLeaderboardLoading(false);
     }
   }, [leaderboardLoading]);
+
+  const handleRefreshIndividualLeaderboard = useCallback(async () => {
+    setIndivLoading(true);
+    try {
+      const { entries, nextCursor, hasMore, synced } = await fetchIndividualLeaderboardPage({
+        cursor: null,
+        pageSize: 20,
+      });
+      indivLoadedRef.current = true;
+      indivCursorRef.current = nextCursor;
+      setIndivHasMore(hasMore);
+      setIndivSynced(synced);
+      if (entries.length > 0) {
+        const map: Record<string, IndividualRankEntry> = {};
+        for (const e of entries) map[e.playerId] = e;
+        setIndivCloudEntries(map);
+      }
+    } finally {
+      setIndivLoading(false);
+    }
+  }, []);
+
+  const handleLoadMoreIndividualLeaderboard = useCallback(async () => {
+    if (!indivCursorRef.current || indivLoading) return;
+    setIndivLoading(true);
+    try {
+      const { entries, nextCursor, hasMore, synced } = await fetchIndividualLeaderboardPage({
+        cursor: indivCursorRef.current,
+        pageSize: 20,
+      });
+      indivCursorRef.current = nextCursor;
+      setIndivHasMore(hasMore);
+      setIndivSynced(synced);
+      if (entries.length > 0) {
+        const map: Record<string, IndividualRankEntry> = {};
+        for (const e of entries) map[e.playerId] = e;
+        setIndivCloudEntries((prev) => ({ ...prev, ...map }));
+      }
+    } finally {
+      setIndivLoading(false);
+    }
+  }, [indivLoading]);
 
   useEffect(() => {
     return () => {
@@ -1151,6 +1240,23 @@ export function DuelTiuApp() {
 
       setState(nextState);
       stateRef.current = nextState;
+
+      // Best-effort sync of individual player leaderboard after every Ranked match (incl. internal duel)
+      if (ranked) {
+        void syncPlayerLeaderboardProfile({
+          playerId: nextState.guestId,
+          nickname: nextState.nickname,
+          instansiCode: nextState.instansiCode,
+          elo: nextState.elo,
+          gamesPlayed: nextState.gamesPlayed,
+          wins: nextState.wins,
+          correctAnswers: nextState.totalCorrect,
+          totalQuestions: nextState.totalQuestions,
+          bestStreak: nextState.bestStreak,
+        }).then((ok) => {
+          if (ok) indivLoadedRef.current = false;
+        });
+      }
 
       // Single atomic Firestore transaction updating instansi_stats after a Ranked cross-instansi match
       if (ranked && !isSameInstansi) {
@@ -2126,9 +2232,21 @@ export function DuelTiuApp() {
 
   const handleSaveNickname = () => {
     const clean = nicknameDraft.trim().slice(0, 24) || "Pejuang SKD";
+    const cur = stateRef.current;
     setState((prev) => ({ ...prev, nickname: clean }));
     setNicknameDraft(clean);
     setEditingNickname(false);
+    void syncPlayerLeaderboardProfile({
+      playerId: cur.guestId,
+      nickname: clean,
+      instansiCode: cur.instansiCode,
+      elo: cur.elo,
+      gamesPlayed: cur.gamesPlayed,
+      wins: cur.wins,
+      correctAnswers: cur.totalCorrect,
+      totalQuestions: cur.totalQuestions,
+      bestStreak: cur.bestStreak,
+    });
   };
 
   const playerInstansi = useMemo(() => getInstansi(state.instansiCode), [state.instansiCode]);
@@ -2156,6 +2274,81 @@ export function DuelTiuApp() {
     () => rankedInstansi.find((r) => r.code === state.instansiCode) ?? rankedInstansi[0],
     [rankedInstansi, state.instansiCode]
   );
+
+  const rankedIndividuals = useMemo(() => {
+    const byId = new Map<string, IndividualRankEntry>();
+    for (const s of SEEDED_INDIVIDUAL_LEADERBOARD) {
+      byId.set(s.playerId, s);
+    }
+    for (const c of Object.values(indivCloudEntries)) {
+      byId.set(c.playerId, c);
+    }
+    // Always reflect the player's latest local profile & stats
+    byId.set(state.guestId, {
+      playerId: state.guestId,
+      nickname: state.nickname,
+      instansiCode: state.instansiCode,
+      elo: state.elo,
+      gamesPlayed: state.gamesPlayed,
+      wins: state.wins,
+      correctAnswers: state.totalCorrect,
+      totalQuestions: state.totalQuestions,
+      bestStreak: state.bestStreak,
+    });
+
+    return Array.from(byId.values())
+      .map((entry) => {
+        const instansi = getInstansi(entry.instansiCode);
+        const acc =
+          entry.totalQuestions > 0
+            ? Math.round((entry.correctAnswers / entry.totalQuestions) * 100)
+            : 0;
+        const winRatePct =
+          entry.gamesPlayed > 0
+            ? Math.round((entry.wins / entry.gamesPlayed) * 100)
+            : 0;
+        const tier = getRatingTier(entry.elo);
+        return {
+          ...entry,
+          instansi,
+          acc,
+          winRatePct,
+          tier,
+          isSelf: entry.playerId === state.guestId,
+        };
+      })
+      .sort((a, b) => b.elo - a.elo || b.wins - a.wins || b.acc - a.acc || a.nickname.localeCompare(b.nickname))
+      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }, [
+    indivCloudEntries,
+    state.guestId,
+    state.nickname,
+    state.instansiCode,
+    state.elo,
+    state.gamesPlayed,
+    state.wins,
+    state.totalCorrect,
+    state.totalQuestions,
+    state.bestStreak,
+  ]);
+
+  const playerIndivRank = useMemo(
+    () => rankedIndividuals.find((r) => r.isSelf) ?? rankedIndividuals[0],
+    [rankedIndividuals]
+  );
+
+  const filteredIndividuals = useMemo(() => {
+    const q = indivSearch.trim().toLowerCase();
+    return rankedIndividuals.filter((item) => {
+      if (indivScope === "instansiku" && item.instansiCode !== state.instansiCode) return false;
+      if (!q) return true;
+      return (
+        item.nickname.toLowerCase().includes(q) ||
+        item.instansi.shortName.toLowerCase().includes(q) ||
+        item.instansi.name.toLowerCase().includes(q)
+      );
+    });
+  }, [rankedIndividuals, indivSearch, indivScope, state.instansiCode]);
 
   const previewInstansi = useMemo(() => {
     const pick = INSTANSI_LIST[previewIdx % INSTANSI_LIST.length];
@@ -2285,6 +2478,17 @@ export function DuelTiuApp() {
     void registerGuestPlayerOnce({
       guestId: stateRef.current.guestId,
       instansiCode: onboardingInstansi,
+    });
+    void syncPlayerLeaderboardProfile({
+      playerId: stateRef.current.guestId,
+      nickname: finalName,
+      instansiCode: onboardingInstansi,
+      elo: stateRef.current.elo,
+      gamesPlayed: stateRef.current.gamesPlayed,
+      wins: stateRef.current.wins,
+      correctAnswers: stateRef.current.totalCorrect,
+      totalQuestions: stateRef.current.totalQuestions,
+      bestStreak: stateRef.current.bestStreak,
     });
     if (pendingRoomCode) {
       setShowFriendModal(true);
@@ -2796,72 +3000,160 @@ export function DuelTiuApp() {
 
             {/* Right Sidebar Rail (clean light translucent cards matching Photo 3) */}
             <aside className="space-y-3.5">
-              {/* Top 5 Instansi */}
+              {/* Top 5 Peringkat (Instansi / Individu) */}
               <div className="rounded-2xl border border-[#dce5ff]/18 bg-[#0a1438]/55 p-4 backdrop-blur-sm">
-                <div className="flex items-center justify-between px-1">
-                  <h2 className="text-sm font-bold text-[#fffdf8]">Peringkat Instansi</h2>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div className="inline-flex rounded-lg border border-[#dce5ff]/20 bg-[#0b1536]/80 p-0.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setSidebarRankMode("instansi")}
+                      className={`rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                        sidebarRankMode === "instansi"
+                          ? "bg-[#d6ff43] text-[#09112b]"
+                          : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      Instansi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarRankMode("individu")}
+                      className={`rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                        sidebarRankMode === "individu"
+                          ? "bg-[#d6ff43] text-[#09112b]"
+                          : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                      }`}
+                    >
+                      Individu
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("peringkat")}
-                    className="text-xs font-semibold text-[#d6ff43] hover:underline cursor-pointer"
+                    onClick={() => {
+                      setRankMode(sidebarRankMode);
+                      setActiveTab("peringkat");
+                    }}
+                    className="text-xs font-semibold text-[#d6ff43] hover:underline whitespace-nowrap cursor-pointer"
                   >
                     Lihat semua
                   </button>
                 </div>
 
-                <ul className="mt-2.5 space-y-0.5">
-                  {rankedInstansi.slice(0, 5).map((item) => {
-                    const isMine = item.code === state.instansiCode;
-                    return (
-                      <li key={item.code}>
+                {sidebarRankMode === "instansi" ? (
+                  <ul className="mt-2.5 space-y-0.5">
+                    {rankedInstansi.slice(0, 5).map((item) => {
+                      const isMine = item.code === state.instansiCode;
+                      return (
+                        <li key={item.code}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInstansiDetail(item.code)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                              isMine ? "bg-[#dce5ff]/12" : "hover:bg-[#dce5ff]/8"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="w-4 text-center font-semibold text-[#dce5ff]/55 tabular-nums">
+                                {item.rank}
+                              </span>
+                              <InstansiBadge instansi={item} size="xs" />
+                              <span className="truncate font-semibold text-[#fffdf8]">
+                                {item.shortName}
+                              </span>
+                            </div>
+                            <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+
+                    {playerInstansiRank.rank > 5 && (
+                      <>
+                        <li className="border-t border-dashed border-[#dce5ff]/25 my-1.5" />
+                        <li>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInstansiDetail(playerInstansiRank.code)}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs cursor-pointer"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="w-4 text-center font-semibold text-[#d6ff43] tabular-nums">
+                                {playerInstansiRank.rank}
+                              </span>
+                              <InstansiBadge instansi={playerInstansiRank} size="xs" />
+                              <span className="truncate font-bold text-[#fffdf8]">
+                                {playerInstansiRank.shortName}
+                              </span>
+                            </div>
+                            <span className="font-bold text-[#d6ff43] tabular-nums">
+                              {playerInstansiRank.elo}
+                            </span>
+                          </button>
+                        </li>
+                      </>
+                    )}
+                  </ul>
+                ) : (
+                  <ul className="mt-2.5 space-y-0.5">
+                    {rankedIndividuals.slice(0, 5).map((item) => (
+                      <li key={item.playerId}>
                         <button
                           type="button"
-                          onClick={() => setSelectedInstansiDetail(item.code)}
+                          onClick={() => {
+                            setRankMode("individu");
+                            setActiveTab("peringkat");
+                          }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
-                            isMine ? "bg-[#dce5ff]/12" : "hover:bg-[#dce5ff]/8"
+                            item.isSelf ? "bg-[#dce5ff]/12" : "hover:bg-[#dce5ff]/8"
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <span className="w-4 text-center font-semibold text-[#dce5ff]/55 tabular-nums">
                               {item.rank}
                             </span>
-                            <InstansiBadge instansi={item} size="xs" />
+                            <InstansiBadge instansi={item.instansi} size="xs" />
                             <span className="truncate font-semibold text-[#fffdf8]">
-                              {item.shortName}
+                              {item.nickname}
+                              {item.isSelf && (
+                                <span className="ml-1 text-[10px] font-bold text-[#d6ff43]">(Kamu)</span>
+                              )}
                             </span>
                           </div>
                           <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
                         </button>
                       </li>
-                    );
-                  })}
+                    ))}
 
-                  {playerInstansiRank.rank > 5 && (
-                    <>
-                      <li className="border-t border-dashed border-[#dce5ff]/25 my-1.5" />
-                      <li>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedInstansiDetail(playerInstansiRank.code)}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs cursor-pointer"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="w-4 text-center font-semibold text-[#d6ff43] tabular-nums">
-                              {playerInstansiRank.rank}
+                    {playerIndivRank && playerIndivRank.rank > 5 && (
+                      <>
+                        <li className="border-t border-dashed border-[#dce5ff]/25 my-1.5" />
+                        <li>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRankMode("individu");
+                              setActiveTab("peringkat");
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs cursor-pointer"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="w-4 text-center font-semibold text-[#d6ff43] tabular-nums">
+                                {playerIndivRank.rank}
+                              </span>
+                              <InstansiBadge instansi={playerIndivRank.instansi} size="xs" />
+                              <span className="truncate font-bold text-[#fffdf8]">
+                                {playerIndivRank.nickname}
+                              </span>
+                            </div>
+                            <span className="font-bold text-[#d6ff43] tabular-nums">
+                              {playerIndivRank.elo}
                             </span>
-                            <InstansiBadge instansi={playerInstansiRank} size="xs" />
-                            <span className="truncate font-bold text-[#fffdf8]">
-                              {playerInstansiRank.shortName}
-                            </span>
-                          </div>
-                          <span className="font-bold text-[#d6ff43] tabular-nums">
-                            {playerInstansiRank.elo}
-                          </span>
-                        </button>
-                      </li>
-                    </>
-                  )}
-                </ul>
+                          </button>
+                        </li>
+                      </>
+                    )}
+                  </ul>
+                )}
               </div>
 
               {/* Today's Challenge */}
@@ -2923,6 +3215,34 @@ export function DuelTiuApp() {
         {phase === "lobby" && activeTab === "peringkat" && (
           <section className="space-y-5 animate-fade-up">
             <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
+              {/* Primary Mode Switch: Instansi vs Individu */}
+              <div className="mb-5 flex w-full sm:w-fit rounded-2xl border border-[#243980] bg-[#0b1536] p-1">
+                <button
+                  type="button"
+                  onClick={() => setRankMode("instansi")}
+                  className={`flex-1 sm:flex-none rounded-xl px-5 py-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                    rankMode === "instansi"
+                      ? "bg-[#d6ff43] text-[#09112b] shadow-sm"
+                      : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                  }`}
+                >
+                  Peringkat Instansi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRankMode("individu")}
+                  className={`flex-1 sm:flex-none rounded-xl px-5 py-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                    rankMode === "individu"
+                      ? "bg-[#d6ff43] text-[#09112b] shadow-sm"
+                      : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                  }`}
+                >
+                  Peringkat Individu
+                </button>
+              </div>
+
+              {rankMode === "instansi" ? (
+                <>
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <h1 className="text-2xl font-extrabold text-[#fffdf8] sm:text-3xl">
@@ -3110,6 +3430,199 @@ export function DuelTiuApp() {
                     Muat lebih banyak dari cloud
                   </button>
                 </div>
+              )}
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <h1 className="text-2xl font-extrabold text-[#fffdf8] sm:text-3xl">
+                        Peringkat Individu Pejuang SKD
+                      </h1>
+                      <p className="mt-1 text-sm text-[#dce5ff]/75">
+                        {indivSynced
+                          ? `Tersinkron cloud · ${rankedIndividuals.length} pejuang aktif.`
+                          : "Papan peringkat lokal & simulasi · Main Ranked untuk naik peringkat."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={indivLoading}
+                      onClick={() => {
+                        void handleRefreshIndividualLeaderboard();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#243980] bg-[#0b1536] px-3 py-1.5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${indivLoading ? "animate-spin" : ""}`} />
+                      Segarkan
+                    </button>
+                  </div>
+
+                  {/* Top 3 Individual Podium Cards */}
+                  <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {rankedIndividuals.slice(0, 3).map((item, idx) => {
+                      const accent =
+                        idx === 0
+                          ? "border-[#d6ff43] bg-[#162456]"
+                          : "border-[#243980] bg-[#0b1536]";
+                      return (
+                        <div
+                          key={item.playerId}
+                          className={`flex flex-col items-center rounded-2xl border p-5 text-center ${accent}`}
+                        >
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                              idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
+                            }`}
+                          >
+                            #{item.rank}
+                          </span>
+                          <div className="mt-3">
+                            <InstansiBadge instansi={item.instansi} size="md" />
+                          </div>
+                          <p className="mt-3 max-w-full truncate text-sm font-extrabold text-[#fffdf8]">
+                            {item.nickname}
+                            {item.isSelf && (
+                              <span className="ml-1.5 rounded-full bg-[#d6ff43] px-1.5 py-0.5 text-[10px] font-black text-[#09112b]">
+                                Kamu
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] font-semibold text-[#dce5ff]/70">
+                            {item.instansi.shortName} · {item.tier.name}
+                          </p>
+                          <p className="mt-1 text-2xl font-black text-[#d6ff43] tabular-nums">
+                            {item.elo}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#dce5ff]/65 tabular-nums">
+                            {item.gamesPlayed} duel · {item.acc}% benar
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Player's own individual rank callout */}
+                  {playerIndivRank && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#d6ff43]/40 bg-[#162456]/70 px-4 py-3 text-xs">
+                      <span className="flex items-center gap-2 font-semibold text-[#fffdf8]">
+                        <InstansiBadge instansi={playerIndivRank.instansi} size="xs" />
+                        <span>
+                          <strong className="text-[#d6ff43]">{playerIndivRank.nickname}</strong> ada di
+                          peringkat <strong>#{playerIndivRank.rank}</strong> dari{" "}
+                          {rankedIndividuals.length} pejuang ({playerIndivRank.tier.name}).
+                        </span>
+                      </span>
+                      <span className="font-black text-[#d6ff43] tabular-nums">
+                        {playerIndivRank.elo} Elo · {playerIndivRank.acc}% benar
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Search & Scope Filter */}
+                  <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#dce5ff]/50" />
+                      <input
+                        value={indivSearch}
+                        onChange={(e) => setIndivSearch(e.target.value)}
+                        placeholder="Cari username atau instansi..."
+                        className="w-full rounded-xl border border-[#243980] bg-[#0b1536] py-2.5 pl-10 pr-4 text-sm text-[#fffdf8] placeholder:text-[#dce5ff]/45 focus:border-[#d6ff43] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex gap-1.5 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setIndivScope("semua")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                          indivScope === "semua"
+                            ? "bg-[#2143d8] text-[#fffdf8]"
+                            : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                        }`}
+                      >
+                        Semua Instansi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIndivScope("instansiku")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                          indivScope === "instansiku"
+                            ? "bg-[#2143d8] text-[#fffdf8]"
+                            : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
+                        }`}
+                      >
+                        Instansimu ({playerInstansi.shortName})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Full Individual List */}
+                  <div className="mt-4 overflow-hidden rounded-2xl border border-[#243980] divide-y divide-[#243980]/60">
+                    {filteredIndividuals.map((item) => (
+                      <div
+                        key={item.playerId}
+                        className={`flex items-center justify-between gap-3 px-4 py-3 ${
+                          item.isSelf ? "bg-[#162456]" : "bg-[#0b1536]/60"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span
+                            className={`w-7 text-center text-sm font-extrabold tabular-nums ${
+                              item.rank <= 3 ? "text-[#d6ff43]" : "text-[#dce5ff]/60"
+                            }`}
+                          >
+                            {item.rank}
+                          </span>
+                          <InstansiBadge instansi={item.instansi} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold text-[#fffdf8]">
+                              {item.nickname}
+                              {item.isSelf && (
+                                <span className="ml-2 rounded-full bg-[#d6ff43] px-2 py-0.5 text-[10px] font-black text-[#09112b]">
+                                  Kamu
+                                </span>
+                              )}
+                              <span className="ml-2 rounded-full border border-[#dce5ff]/20 bg-[#101b42] px-2 py-0.5 text-[10px] font-semibold text-[#dce5ff]/80">
+                                {item.tier.name}
+                              </span>
+                            </p>
+                            <p className="truncate text-xs text-[#dce5ff]/65 tabular-nums">
+                              {item.instansi.shortName} · {item.gamesPlayed} duel · {item.winRatePct}% menang · {item.acc}% benar
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-sm font-extrabold text-[#d6ff43] tabular-nums">
+                          {item.elo}
+                        </span>
+                      </div>
+                    ))}
+                    {filteredIndividuals.length === 0 && (
+                      <p className="py-8 text-center text-xs text-[#dce5ff]/60">
+                        Tidak ada pejuang yang cocok dengan filter pencarian.
+                      </p>
+                    )}
+                  </div>
+
+                  {indivHasMore && (
+                    <div className="mt-4 flex justify-center">
+                      <button
+                        type="button"
+                        disabled={indivLoading}
+                        onClick={() => {
+                          void handleLoadMoreIndividualLeaderboard();
+                        }}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#243980] bg-[#162456] px-5 text-xs font-bold text-[#d6ff43] transition-colors hover:border-[#d6ff43] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                      >
+                        {indivLoading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4" />
+                        )}
+                        Muat lebih banyak dari cloud
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </section>
@@ -4726,8 +5239,20 @@ export function DuelTiuApp() {
                     key={item.code}
                     type="button"
                     onClick={() => {
+                      const cur = stateRef.current;
                       setState((prev) => ({ ...prev, instansiCode: item.code }));
                       setShowInstansiModal(false);
+                      void syncPlayerLeaderboardProfile({
+                        playerId: cur.guestId,
+                        nickname: cur.nickname,
+                        instansiCode: item.code,
+                        elo: cur.elo,
+                        gamesPlayed: cur.gamesPlayed,
+                        wins: cur.wins,
+                        correctAnswers: cur.totalCorrect,
+                        totalQuestions: cur.totalQuestions,
+                        bestStreak: cur.bestStreak,
+                      });
                     }}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
                       active

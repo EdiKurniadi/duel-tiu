@@ -163,6 +163,30 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPlayerLeaderboardEntry(data, playerId) {
+      return data.keys().hasAll([
+          'playerId', 'nickname', 'instansiCode', 'elo',
+          'gamesPlayed', 'wins', 'correctAnswers', 'totalQuestions',
+          'bestStreak', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'nickname', 'instansiCode', 'elo',
+          'gamesPlayed', 'wins', 'correctAnswers', 'totalQuestions',
+          'bestStreak', 'updatedAt'
+        ])
+        && data.playerId == playerId
+        && isValidId(data.playerId) && data.playerId.size() <= 64
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
+        && isValidInstansiCode(data.instansiCode)
+        && data.elo is int && data.elo >= 100 && data.elo <= 4000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.wins is int && data.wins >= 0 && data.wins <= data.gamesPlayed
+        && data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 5000000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // STARTUP CONNECTION CHECK DOC
     // =========================================================================
@@ -434,7 +458,42 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 DOC PER GUEST ID, NO READS)
+    // 4. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (BOUNDED READS + DELTA CAPS)
+    // =========================================================================
+
+    match /player_leaderboard/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if resource.data.elo >= 100
+        && request.query.limit <= 25;
+
+      allow create: if isValidId(playerId)
+        && isValidPlayerLeaderboardEntry(incoming(), playerId)
+        && incoming().elo <= 2500
+        && incoming().gamesPlayed <= 5000
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(playerId)
+        && isValidPlayerLeaderboardEntry(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && incoming().updatedAt == request.time
+        && incoming().elo >= existing().elo - 60
+        && incoming().elo <= existing().elo + 60
+        && incoming().gamesPlayed >= existing().gamesPlayed
+        && incoming().gamesPlayed <= existing().gamesPlayed + 1
+        && incoming().wins >= existing().wins
+        && incoming().wins <= existing().wins + 1
+        && incoming().correctAnswers >= existing().correctAnswers
+        && incoming().correctAnswers <= existing().correctAnswers + 5
+        && incoming().totalQuestions >= existing().totalQuestions
+        && incoming().totalQuestions <= existing().totalQuestions + 5
+        && incoming().bestStreak >= existing().bestStreak
+        && incoming().bestStreak <= existing().bestStreak + 1;
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 5. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 DOC PER GUEST ID, NO READS)
     // =========================================================================
 
     match /guest_players/{guestId} {

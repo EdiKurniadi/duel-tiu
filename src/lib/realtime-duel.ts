@@ -23,6 +23,7 @@ import {
   createDefaultInstansiRatings,
   getInstansi,
   INSTANSI_MAP,
+  type IndividualRankEntry,
   type InstansiRatingEntry,
 } from "./duel-instansi";
 import { DUEL_TOPICS, type DuelDifficulty, type DuelTopicFilter } from "./duel-tiu-pool";
@@ -1199,5 +1200,170 @@ export async function registerGuestPlayerOnce(params: {
     // Best-effort counter: never disrupt gameplay on transient offline errors
   } finally {
     guestLogInFlight.delete(cleanId);
+  }
+}
+
+// =========================================================================
+// 7. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (BEST-EFFORT CLOUD SYNC)
+// =========================================================================
+
+function parsePlayerLeaderboardDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData | undefined }
+): IndividualRankEntry | null {
+  const data = docSnap.data();
+  if (!data) return null;
+  const playerId = sanitizeId(String(data.playerId ?? docSnap.id), "g");
+  const nickname = sanitizeNickname(String(data.nickname ?? "Pejuang SKD"));
+  const instansiCode = sanitizeInstansiCode(String(data.instansiCode ?? "kemenkeu"));
+  const elo = clampInt(Number(data.elo ?? 1200), 100, 4000);
+  const gamesPlayed = clampInt(Number(data.gamesPlayed ?? 0), 0, 1_000_000);
+  const wins = clampInt(Number(data.wins ?? 0), 0, gamesPlayed);
+  const totalQuestions = clampInt(Number(data.totalQuestions ?? 0), 0, 5_000_000);
+  const correctAnswers = clampInt(Number(data.correctAnswers ?? 0), 0, totalQuestions);
+  const bestStreak = clampInt(Number(data.bestStreak ?? 0), 0, 1_000_000);
+  return {
+    playerId,
+    nickname,
+    instansiCode,
+    elo,
+    gamesPlayed,
+    wins,
+    correctAnswers,
+    totalQuestions,
+    bestStreak,
+  };
+}
+
+export async function syncPlayerLeaderboardProfile(params: {
+  playerId: string;
+  nickname: string;
+  instansiCode: string;
+  elo: number;
+  gamesPlayed: number;
+  wins: number;
+  correctAnswers: number;
+  totalQuestions: number;
+  bestStreak: number;
+}): Promise<boolean> {
+  const cleanId = resolveArenaPlayerId(params.playerId);
+  if (cleanId.length < 2) return false;
+  const cleanName = sanitizeNickname(params.nickname);
+  const cleanInstansi = sanitizeInstansiCode(params.instansiCode);
+  const desiredElo = clampInt(params.elo, 100, 4000);
+  const desiredGames = clampInt(params.gamesPlayed, 0, 1_000_000);
+  const desiredWins = clampInt(params.wins, 0, desiredGames);
+  const desiredTotalQ = clampInt(params.totalQuestions, 0, 5_000_000);
+  const desiredCorrect = clampInt(params.correctAnswers, 0, desiredTotalQ);
+  const desiredStreak = clampInt(params.bestStreak, 0, 1_000_000);
+
+  const ref = doc(db, "player_leaderboard", cleanId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        const cappedGames = clampInt(desiredGames, 0, 5000);
+        tx.set(ref, {
+          playerId: cleanId,
+          nickname: cleanName,
+          instansiCode: cleanInstansi,
+          elo: clampInt(desiredElo, 100, 2500),
+          gamesPlayed: cappedGames,
+          wins: clampInt(desiredWins, 0, cappedGames),
+          correctAnswers: desiredCorrect,
+          totalQuestions: desiredTotalQ,
+          bestStreak: desiredStreak,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const cur = snap.data();
+        const curElo = clampInt(Number(cur.elo ?? 1200), 100, 4000);
+        const curGames = clampInt(Number(cur.gamesPlayed ?? 0), 0, 1_000_000);
+        const curWins = clampInt(Number(cur.wins ?? 0), 0, curGames);
+        const curTotalQ = clampInt(Number(cur.totalQuestions ?? 0), 0, 5_000_000);
+        const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, curTotalQ);
+        const curStreak = clampInt(Number(cur.bestStreak ?? 0), 0, 1_000_000);
+
+        const nextElo = clampInt(desiredElo, Math.max(100, curElo - 60), Math.min(4000, curElo + 60));
+        const nextGames = clampInt(desiredGames, curGames, curGames + 1);
+        const nextWins = clampInt(desiredWins, curWins, Math.min(nextGames, curWins + 1));
+        const nextTotalQ = clampInt(desiredTotalQ, curTotalQ, curTotalQ + 5);
+        const nextCorrect = clampInt(desiredCorrect, curCorrect, Math.min(nextTotalQ, curCorrect + 5));
+        const nextStreak = clampInt(desiredStreak, curStreak, curStreak + 1);
+
+        tx.update(ref, {
+          nickname: cleanName,
+          instansiCode: cleanInstansi,
+          elo: nextElo,
+          gamesPlayed: nextGames,
+          wins: nextWins,
+          correctAnswers: nextCorrect,
+          totalQuestions: nextTotalQ,
+          bestStreak: nextStreak,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    return true;
+  } catch {
+    // Best-effort sync: if rules aren't deployed yet or offline, keep local UX intact
+    return false;
+  }
+}
+
+export async function fetchIndividualLeaderboardPage(params: {
+  cursor: FirestoreCursor;
+  pageSize?: number;
+}): Promise<{
+  entries: IndividualRankEntry[];
+  nextCursor: FirestoreCursor;
+  hasMore: boolean;
+  synced: boolean;
+}> {
+  const path = "player_leaderboard";
+  const pageLimit = clampInt(params.pageSize ?? 20, 1, 25);
+
+  try {
+    const constraints = [
+      where("elo", ">=", 100),
+      orderBy("elo", "desc"),
+      orderBy(documentId(), "asc"),
+      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      limit(pageLimit),
+    ];
+    const snap = await getDocs(query(collection(db, path), ...constraints));
+    const entries: IndividualRankEntry[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parsePlayerLeaderboardDoc(docSnap);
+      if (parsed) entries.push(parsed);
+    });
+    const lastDoc = snap.docs[snap.docs.length - 1] ?? null;
+    return {
+      entries,
+      nextCursor: lastDoc,
+      hasMore: snap.docs.length === pageLimit,
+      synced: true,
+    };
+  } catch (error) {
+    if (isMissingIndexError(error) && !params.cursor) {
+      try {
+        const snap = await getDocs(
+          query(collection(db, path), where("elo", ">=", 100), limit(pageLimit))
+        );
+        const entries: IndividualRankEntry[] = [];
+        snap.forEach((docSnap) => {
+          const parsed = parsePlayerLeaderboardDoc(docSnap);
+          if (parsed) entries.push(parsed);
+        });
+        return {
+          entries,
+          nextCursor: null,
+          hasMore: false,
+          synced: true,
+        };
+      } catch {
+        return { entries: [], nextCursor: null, hasMore: false, synced: false };
+      }
+    }
+    return { entries: [], nextCursor: null, hasMore: false, synced: false };
   }
 }

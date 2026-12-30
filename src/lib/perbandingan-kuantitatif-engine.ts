@@ -572,30 +572,6 @@ const HOTS_TEMPLATES: PkTemplate[] = [
     },
   },
   {
-    id: "pk-hots-kombinatorika-peluang",
-    label: "P vs Q: Kombinasi & Peluang Tanpa Kembali",
-    generate: () => {
-      const n = pick([5, 6, 7]);
-      const c2 = (n * (n - 1)) / 2;
-      const p2 = (n - 2) * (n - 3);
-      const rel = relationOf(c2, p2);
-      const { options, correctKey } = buildPqOptions(rel);
-      return {
-        templateId: "pk-hots-kombinatorika-peluang",
-        topicLabel: "Perbandingan Kuantitatif · Kombinatorika",
-        prompt: `Bandingkan nilai dua ekspresi kombinatorika berikut:`,
-        table: {
-          headers: ["P", "Q"],
-          rows: [[`$C(${n}, 2)$`, `$P(${n - 2}, 2)$`]],
-          direction: "horizontal",
-        },
-        options,
-        correctKey,
-        explanation: `$P = C(${n}, 2) = \\frac{${n}\\times${n - 1}}{2} = ${c2}$, sedangkan $Q = P(${n - 2}, 2) = ${n - 2}\\times${n - 3} = ${p2}$. Jadi ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
-      };
-    },
-  },
-  {
     id: "pk-hots-geometri-stat-ambig",
     label: "P vs Q: Kendala Tak Tunggal (Kasus D)",
     generate: () => {
@@ -666,23 +642,6 @@ const HOTS_TEMPLATES: PkTemplate[] = [
             options,
             correctKey,
             explanation: `$P = \\text{Rp60.000}$, $Q = 100.000 \\times 0,8 \\times 0,8 = \\text{Rp64.000}$, $R = 100.000 \\times 0,7 \\times 0,9 = \\text{Rp63.000}$. Urutan termurah: $P < R < Q$.`,
-          };
-        },
-        () => {
-          // 3 kombinasi/permutasi
-          const { options, correctKey } = buildPqrOrderingOptions(15, 20, 24);
-          return {
-            templateId: "pk-hots-pqr-urut",
-            topicLabel: "Perbandingan Kuantitatif · P, Q, R",
-            prompt: `Urutan ketiga nilai kombinatorika berikut dari yang terkecil ke terbesar adalah ...`,
-            table: {
-              headers: ["P", "Q", "R"],
-              rows: [["$C(6, 2)$", "$P(5, 2)$", "$4!$"]],
-              direction: "horizontal" as const,
-            },
-            options,
-            correctKey,
-            explanation: `$P = 15$, $Q = 20$, $R = 24$. Sehingga $P < Q < R$.`,
           };
         },
         () => {
