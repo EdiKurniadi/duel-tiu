@@ -18,14 +18,23 @@ import {
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
-import { db, handleFirestoreError, OperationType } from "./firebase";
+import { auth, db, handleFirestoreError, OperationType } from "./firebase";
 import {
-  createDefaultInstansiRatings,
-  getInstansi,
+  createDefaultDaily,
+  createDefaultWeekly,
   INSTANSI_MAP,
+  type DuelState,
+  type HeadToHeadRecord,
   type IndividualRankEntry,
   type InstansiRatingEntry,
+  type MatchHistoryItem,
 } from "./duel-instansi";
+import {
+  getGhostBaselineStats,
+  getGhostDerivedInstansiRatings,
+  isGhostPlayerId,
+  type GhostStatsEntry,
+} from "./ghost-ledger";
 import { DUEL_TOPICS, type DuelDifficulty, type DuelTopicFilter } from "./duel-tiu-pool";
 
 // =========================================================================
@@ -124,8 +133,14 @@ function isMissingIndexError(error: unknown): boolean {
   return msg.includes("requires an index") || msg.includes("failed-precondition");
 }
 
-function resolveArenaPlayerId(fallbackPlayerId: string): string {
-  return sanitizeId(fallbackPlayerId, "g");
+function getAuthenticatedUid(): string | null {
+  return auth.currentUser?.uid ?? null;
+}
+
+function resolveArenaPlayerId(fallbackPlayerId?: string): string {
+  const uid = getAuthenticatedUid();
+  if (uid) return uid;
+  return sanitizeId(fallbackPlayerId ?? "", "g");
 }
 
 export function clampInt(val: number, min: number, max: number): number {
@@ -832,7 +847,7 @@ export async function sendLiveRoomReaction(params: {
   }
 }
 
-export async function forfeitLiveRoom(roomId: string, playerId: string): Promise<void> {
+export async function forfeitLiveRoom(roomId: string, playerId?: string): Promise<void> {
   const activeId = resolveArenaPlayerId(playerId);
   try {
     await updateDoc(doc(db, "duel_rooms", roomId), {
@@ -936,7 +951,11 @@ function parseInstansiStatDoc(
   return {
     code,
     entry: {
-      elo: clampInt(Number(data.elo ?? getInstansi(code).baseElo), 1000, 3000),
+      elo: clampInt(
+        Number(data.elo ?? getGhostDerivedInstansiRatings()[code]?.elo ?? 1500),
+        1000,
+        3000
+      ),
       matches: clampInt(Number(data.matches ?? 0), 0, 10_000_000),
       correctAnswers: clampInt(Number(data.correctAnswers ?? 0), 0, 50_000_000),
       totalQuestions: clampInt(Number(data.totalQuestions ?? 0), 0, 50_000_000),
@@ -1064,8 +1083,407 @@ export async function fetchInstansiLeaderboardPage(params: {
 }
 
 // =========================================================================
-// 5. ATOMIC INSTANSI STATS MATCH COMMIT
+// 5. OWNER-ONLY CLOUD PROFILE, HISTORY & ATOMIC MATCH COMMIT
 // =========================================================================
+
+function sanitizeTopicElos(raw: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (count >= 20) break;
+    if (!VALID_TOPICS.has(k)) continue;
+    out[k] = clampInt(Number(v ?? 1200), 100, 4000);
+    count++;
+  }
+  return out;
+}
+
+function sanitizeHeadToHead(raw: Record<string, HeadToHeadRecord>): Record<string, HeadToHeadRecord> {
+  const out: Record<string, HeadToHeadRecord> = {};
+  let count = 0;
+  for (const [code, rec] of Object.entries(raw || {})) {
+    if (count >= 30) break;
+    if (!INSTANSI_MAP[code] || !rec || typeof rec !== "object") continue;
+    out[code] = {
+      wins: clampInt(Number(rec.wins ?? 0), 0, 1_000_000),
+      losses: clampInt(Number(rec.losses ?? 0), 0, 1_000_000),
+      draws: clampInt(Number(rec.draws ?? 0), 0, 1_000_000),
+    };
+    count++;
+  }
+  return out;
+}
+
+function buildMutableProfileFields(state: DuelState) {
+  const playedTopics = Array.from(
+    new Set((state.playedTopics || []).filter((t) => typeof t === "string" && VALID_TOPICS.has(t)))
+  ).slice(0, 20);
+  const achievements = Array.from(
+    new Set((state.achievements || []).filter((a) => typeof a === "string" && a.length > 0 && a.length <= 40))
+  ).slice(0, 30);
+
+  const daily = state.daily ?? createDefaultDaily();
+  const weekly = state.weekly ?? createDefaultWeekly();
+
+  return {
+    nickname: sanitizeNickname(state.nickname),
+    instansiCode: sanitizeInstansiCode(state.instansiCode),
+    elo: clampInt(state.elo, 100, 4000),
+    gamesPlayed: clampInt(state.gamesPlayed, 0, 1_000_000),
+    wins: clampInt(state.wins, 0, 1_000_000),
+    draws: clampInt(state.draws, 0, 1_000_000),
+    losses: clampInt(state.losses, 0, 1_000_000),
+    totalCorrect: clampInt(state.totalCorrect, 0, 5_000_000),
+    totalQuestions: clampInt(state.totalQuestions, 0, 5_000_000),
+    currentStreak: clampInt(state.currentStreak, 0, 1_000_000),
+    bestStreak: clampInt(state.bestStreak, 0, 1_000_000),
+    topicElos: sanitizeTopicElos(state.topicElos),
+    playedTopics,
+    achievements,
+    headToHead: sanitizeHeadToHead(state.headToHead),
+    daily: {
+      dateKey: String(daily.dateKey || "").slice(0, 16),
+      winStreakToday: clampInt(daily.winStreakToday, 0, 1000),
+      winTwoStreakDone: Boolean(daily.winTwoStreakDone),
+      hotsPlayedToday: clampInt(daily.hotsPlayedToday, 0, 1000),
+      hotsDone: Boolean(daily.hotsDone),
+      fourOfFiveDone: Boolean(daily.fourOfFiveDone),
+    },
+    weekly: {
+      weekKey: String(weekly.weekKey || "").slice(0, 16),
+      rightAnswers: clampInt(weekly.rightAnswers, 0, 100_000),
+      rightAnswersDone: Boolean(weekly.rightAnswersDone),
+    },
+  };
+}
+
+function buildHistoryDocPayload(uid: string, item: MatchHistoryItem) {
+  const matchId = sanitizeId(item.id, "m");
+  const mode =
+    item.matchMode === "online" || item.matchMode === "friend" || item.matchMode === "bot"
+      ? item.matchMode
+      : item.isRanked
+      ? "online"
+      : "friend";
+  const outcome =
+    item.outcome === "win" || item.outcome === "loss" || item.outcome === "draw"
+      ? item.outcome
+      : "draw";
+  return {
+    matchId,
+    payload: {
+      playerId: uid,
+      matchId,
+      timestamp: clampInt(Number(item.timestamp || Date.now()), 1, 9_999_999_999_999),
+      difficulty: sanitizeDifficulty(item.difficulty),
+      topic: sanitizeTopic(item.topic),
+      isRanked: Boolean(item.isRanked),
+      forfeited: Boolean(item.forfeited),
+      matchMode: mode,
+      playerInstansi: sanitizeInstansiCode(item.playerInstansi),
+      opponentName: sanitizeNickname(item.opponentName),
+      opponentInstansi: sanitizeInstansiCode(item.opponentInstansi),
+      opponentElo: clampInt(item.opponentElo, 100, 4000),
+      playerScore: clampInt(item.playerScore, 0, 5),
+      opponentScore: clampInt(item.opponentScore, 0, 5),
+      playerPoints: clampInt(item.playerPoints, 0, 1000),
+      opponentPoints: clampInt(item.opponentPoints, 0, 1000),
+      playerTimeMs: clampInt(item.playerTimeMs, 0, 600_000),
+      opponentTimeMs: clampInt(item.opponentTimeMs, 0, 600_000),
+      outcome,
+      eloDelta: clampInt(item.eloDelta, -200, 200),
+      instansiDelta: clampInt(item.instansiDelta, -50, 50),
+      createdAt: serverTimestamp(),
+    },
+  };
+}
+
+function parseHistoryDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData>
+): MatchHistoryItem | null {
+  const d = docSnap.data();
+  if (!d) return null;
+  const outcome =
+    d.outcome === "win" || d.outcome === "loss" || d.outcome === "draw" ? d.outcome : "draw";
+  const matchMode =
+    d.matchMode === "online" || d.matchMode === "friend" || d.matchMode === "bot"
+      ? d.matchMode
+      : undefined;
+  return {
+    id: String(d.matchId ?? docSnap.id),
+    timestamp: Number(d.timestamp ?? Date.now()),
+    difficulty: sanitizeDifficulty(String(d.difficulty ?? "standard")),
+    topic: sanitizeTopic(String(d.topic ?? "campuran")),
+    isRanked: Boolean(d.isRanked),
+    forfeited: Boolean(d.forfeited),
+    matchMode,
+    playerInstansi: sanitizeInstansiCode(String(d.playerInstansi ?? "kemenkeu")),
+    opponentName: sanitizeNickname(String(d.opponentName ?? "Lawan")),
+    opponentInstansi: sanitizeInstansiCode(String(d.opponentInstansi ?? "kemenkeu")),
+    opponentElo: clampInt(Number(d.opponentElo ?? 1200), 100, 4000),
+    playerScore: clampInt(Number(d.playerScore ?? 0), 0, 5),
+    opponentScore: clampInt(Number(d.opponentScore ?? 0), 0, 5),
+    playerPoints: clampInt(Number(d.playerPoints ?? 0), 0, 1000),
+    opponentPoints: clampInt(Number(d.opponentPoints ?? 0), 0, 1000),
+    playerTimeMs: clampInt(Number(d.playerTimeMs ?? 0), 0, 600_000),
+    opponentTimeMs: clampInt(Number(d.opponentTimeMs ?? 0), 0, 600_000),
+    outcome,
+    eloDelta: clampInt(Number(d.eloDelta ?? 0), -200, 200),
+    instansiDelta: clampInt(Number(d.instansiDelta ?? 0), -50, 50),
+  };
+}
+
+// 1-doc profile fetch on Google Sign-In (does NOT eagerly read history subcollection)
+export async function fetchPlayerProfileFromCloud(
+  uid: string
+): Promise<Partial<DuelState> | null> {
+  const path = `players/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, "players", uid));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      nickname: sanitizeNickname(String(d.nickname ?? "Pejuang SKD")),
+      instansiCode: sanitizeInstansiCode(String(d.instansiCode ?? "kemenkeu")),
+      elo: clampInt(Number(d.elo ?? 1200), 100, 4000),
+      gamesPlayed: clampInt(Number(d.gamesPlayed ?? 0), 0, 1_000_000),
+      wins: clampInt(Number(d.wins ?? 0), 0, 1_000_000),
+      draws: clampInt(Number(d.draws ?? 0), 0, 1_000_000),
+      losses: clampInt(Number(d.losses ?? 0), 0, 1_000_000),
+      totalCorrect: clampInt(Number(d.totalCorrect ?? 0), 0, 5_000_000),
+      totalQuestions: clampInt(Number(d.totalQuestions ?? 0), 0, 5_000_000),
+      currentStreak: clampInt(Number(d.currentStreak ?? 0), 0, 1_000_000),
+      bestStreak: clampInt(Number(d.bestStreak ?? 0), 0, 1_000_000),
+      topicElos: sanitizeTopicElos((d.topicElos as Record<string, number>) ?? {}),
+      playedTopics: Array.isArray(d.playedTopics)
+        ? d.playedTopics.filter((t): t is string => typeof t === "string").slice(0, 20)
+        : [],
+      achievements: Array.isArray(d.achievements)
+        ? d.achievements.filter((a): a is string => typeof a === "string").slice(0, 30)
+        : [],
+      headToHead: sanitizeHeadToHead((d.headToHead as Record<string, HeadToHeadRecord>) ?? {}),
+      daily:
+        d.daily && typeof d.daily === "object"
+          ? {
+              ...createDefaultDaily(),
+              ...(d.daily as Partial<DuelState["daily"]>),
+            }
+          : createDefaultDaily(),
+      weekly:
+        d.weekly && typeof d.weekly === "object"
+          ? {
+              ...createDefaultWeekly(),
+              ...(d.weekly as Partial<DuelState["weekly"]>),
+            }
+          : createDefaultWeekly(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+// Create or sync cloud profile (plus optional automatic Guest progress & recent history migration)
+export async function syncPlayerProfileToCloud(
+  state: DuelState,
+  initialHistoryToMigrate: MatchHistoryItem[] = []
+): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
+
+  const profileRef = doc(db, "players", uid);
+  const leaderboardRef = doc(db, "player_leaderboard", uid);
+  const fields = buildMutableProfileFields(state);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [profileSnap, lbSnap] = await Promise.all([
+        tx.get(profileRef),
+        tx.get(leaderboardRef),
+      ]);
+
+      if (!profileSnap.exists()) {
+        tx.set(profileRef, {
+          playerId: uid,
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        // Migrate up to 10 most recent local Guest matches on initial account creation
+        const seenMatchIds = new Set<string>();
+        for (const item of initialHistoryToMigrate.slice(0, 10)) {
+          const { matchId, payload } = buildHistoryDocPayload(uid, item);
+          if (seenMatchIds.has(matchId)) continue;
+          seenMatchIds.add(matchId);
+          tx.set(doc(db, "players", uid, "history", matchId), payload);
+        }
+      } else {
+        tx.update(profileRef, {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const cappedGames = clampInt(fields.gamesPlayed, 0, 5000);
+      const cappedWins = clampInt(fields.wins, 0, cappedGames);
+      const cappedTotalQ = clampInt(fields.totalQuestions, 0, 5_000_000);
+      const cappedCorrect = clampInt(fields.totalCorrect, 0, cappedTotalQ);
+
+      if (!lbSnap.exists()) {
+        tx.set(leaderboardRef, {
+          playerId: uid,
+          nickname: fields.nickname,
+          instansiCode: fields.instansiCode,
+          elo: clampInt(fields.elo, 100, 2500),
+          gamesPlayed: cappedGames,
+          wins: cappedWins,
+          correctAnswers: cappedCorrect,
+          totalQuestions: cappedTotalQ,
+          bestStreak: fields.bestStreak,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(leaderboardRef, {
+          nickname: fields.nickname,
+          instansiCode: fields.instansiCode,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `players/${uid}`);
+  }
+}
+
+// Targeted identity-only update (nickname / instansiCode) on both players & player_leaderboard
+export async function updatePlayerIdentityFields(
+  state: DuelState,
+  patch: { nickname?: string; instansiCode?: string }
+): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
+
+  const nickname = sanitizeNickname(patch.nickname ?? state.nickname);
+  const instansiCode = sanitizeInstansiCode(patch.instansiCode ?? state.instansiCode);
+  const profileRef = doc(db, "players", uid);
+  const leaderboardRef = doc(db, "player_leaderboard", uid);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [profileSnap, lbSnap] = await Promise.all([
+        tx.get(profileRef),
+        tx.get(leaderboardRef),
+      ]);
+
+      if (!profileSnap.exists()) {
+        const fields = buildMutableProfileFields({ ...state, nickname, instansiCode });
+        tx.set(profileRef, {
+          playerId: uid,
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(profileRef, {
+          nickname,
+          instansiCode,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (!lbSnap.exists()) {
+        const games = clampInt(state.gamesPlayed, 0, 5000);
+        const totalQ = clampInt(state.totalQuestions, 0, 5_000_000);
+        tx.set(leaderboardRef, {
+          playerId: uid,
+          nickname,
+          instansiCode,
+          elo: clampInt(state.elo, 100, 2500),
+          gamesPlayed: games,
+          wins: clampInt(state.wins, 0, games),
+          correctAnswers: clampInt(state.totalCorrect, 0, totalQ),
+          totalQuestions: totalQ,
+          bestStreak: clampInt(state.bestStreak, 0, 1_000_000),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(leaderboardRef, {
+          nickname,
+          instansiCode,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `players/${uid}`);
+  }
+}
+
+// Lazy-loaded paginated match history fetch (10 docs/page when opening Statistik tab)
+export async function fetchPlayerHistoryPage(params: {
+  uid: string;
+  cursor: FirestoreCursor;
+  pageSize?: number;
+}): Promise<{
+  items: MatchHistoryItem[];
+  nextCursor: FirestoreCursor;
+  hasMore: boolean;
+}> {
+  const path = `players/${params.uid}/history`;
+  const pageLimit = clampInt(params.pageSize ?? 10, 1, 20);
+
+  try {
+    const constraints = [
+      where("playerId", "==", params.uid),
+      orderBy("timestamp", "desc"),
+      orderBy(documentId(), "desc"),
+      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      limit(pageLimit),
+    ];
+    const snap = await getDocs(query(collection(db, "players", params.uid, "history"), ...constraints));
+    const items: MatchHistoryItem[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parseHistoryDoc(docSnap);
+      if (parsed) items.push(parsed);
+    });
+    const lastDoc = snap.docs[snap.docs.length - 1] ?? null;
+    return {
+      items,
+      nextCursor: lastDoc,
+      hasMore: snap.docs.length === pageLimit,
+    };
+  } catch (error) {
+    if (isMissingIndexError(error) && !params.cursor) {
+      console.warn(
+        "history composite index not deployed yet; using bounded fallback query.",
+        error
+      );
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, "players", params.uid, "history"),
+            where("playerId", "==", params.uid),
+            limit(pageLimit)
+          )
+        );
+        const items: MatchHistoryItem[] = [];
+        snap.forEach((docSnap) => {
+          const parsed = parseHistoryDoc(docSnap);
+          if (parsed) items.push(parsed);
+        });
+        items.sort((a, b) => b.timestamp - a.timestamp);
+        return {
+          items,
+          nextCursor: null,
+          hasMore: false,
+        };
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
 
 export interface InstansiMatchDelta {
   instansiCode: string;
@@ -1075,10 +1493,39 @@ export interface InstansiMatchDelta {
   totalQuestions: number;
 }
 
-// Single atomic transaction batching deduplicated instansi_stats update(s) after a Ranked match
+export interface GhostMatchOutcomeUpdate {
+  ghostId: string;
+  matchId: string;
+  timestamp: number;
+  difficulty: DuelDifficulty;
+  topic: DuelTopicFilter;
+  isRanked: boolean;
+  forfeited: boolean;
+  opponentName: string;
+  opponentInstansi: string;
+  opponentElo: number;
+  ghostScore: number;
+  opponentScore: number;
+  totalQuestions: number;
+  ghostPoints: number;
+  opponentPoints: number;
+  ghostTimeMs: number;
+  opponentTimeMs: number;
+  outcome: "win" | "draw" | "loss";
+  eloDelta: number;
+  instansiDelta: number;
+}
+
+// Single atomic transaction: profile + history + player_leaderboard + ghost_stats/history + deduplicated instansi_stats
 export async function commitMatchCompletion(params: {
+  state: DuelState;
+  historyItem: MatchHistoryItem;
   instansiUpdates: InstansiMatchDelta[];
+  ghostUpdate?: GhostMatchOutcomeUpdate | null;
 }): Promise<void> {
+  const uid = getAuthenticatedUid();
+  if (!uid) return;
+
   const dedupedInstansi: InstansiMatchDelta[] = [];
   const seenCodes = new Set<string>();
   for (const upd of params.instansiUpdates) {
@@ -1088,18 +1535,237 @@ export async function commitMatchCompletion(params: {
     dedupedInstansi.push({ ...upd, instansiCode: code });
   }
 
-  if (dedupedInstansi.length === 0) return;
+  const validGhostUpdate =
+    params.ghostUpdate && isGhostPlayerId(params.ghostUpdate.ghostId)
+      ? params.ghostUpdate
+      : null;
+  const ghostBaseline = validGhostUpdate
+    ? getGhostBaselineStats(validGhostUpdate.ghostId)
+    : null;
+
+  const profileRef = doc(db, "players", uid);
+  const leaderboardRef = doc(db, "player_leaderboard", uid);
+  const { matchId, payload: historyPayload } = buildHistoryDocPayload(uid, params.historyItem);
+  const historyRef = doc(db, "players", uid, "history", matchId);
+  const ghostRef =
+    validGhostUpdate && ghostBaseline
+      ? doc(db, "ghost_stats", validGhostUpdate.ghostId)
+      : null;
+  const ghostMatchId = validGhostUpdate
+    ? sanitizeId(validGhostUpdate.matchId, "gm")
+    : "";
+  const ghostHistoryRef =
+    validGhostUpdate && ghostBaseline
+      ? doc(db, "ghost_stats", validGhostUpdate.ghostId, "history", ghostMatchId)
+      : null;
+  const profileFields = buildMutableProfileFields(params.state);
 
   try {
     await runTransaction(db, async (tx) => {
-      const instansiSnaps = await Promise.all(
-        dedupedInstansi.map(async (upd) => ({
+      const [profileSnap, lbSnap, ghostSnap, ...instansiSnaps] = await Promise.all([
+        tx.get(profileRef),
+        tx.get(leaderboardRef),
+        ghostRef ? tx.get(ghostRef) : Promise.resolve(null),
+        ...dedupedInstansi.map(async (upd) => ({
           upd,
           ref: doc(db, "instansi_stats", upd.instansiCode),
           snap: await tx.get(doc(db, "instansi_stats", upd.instansiCode)),
-        }))
-      );
+        })),
+      ]);
 
+      // 1. Update or create owner profile
+      if (!profileSnap.exists()) {
+        tx.set(profileRef, {
+          playerId: uid,
+          ...profileFields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(profileRef, {
+          ...profileFields,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 2. Append immutable match history document
+      tx.set(historyRef, historyPayload);
+
+      // 3. Upsert individual player leaderboard (strictly respecting single-match delta caps)
+      if (!lbSnap.exists()) {
+        const cappedGames = clampInt(profileFields.gamesPlayed, 0, 5000);
+        const cappedTotalQ = clampInt(profileFields.totalQuestions, 0, 5_000_000);
+        tx.set(leaderboardRef, {
+          playerId: uid,
+          nickname: profileFields.nickname,
+          instansiCode: profileFields.instansiCode,
+          elo: clampInt(profileFields.elo, 100, 2500),
+          gamesPlayed: cappedGames,
+          wins: clampInt(profileFields.wins, 0, cappedGames),
+          correctAnswers: clampInt(profileFields.totalCorrect, 0, cappedTotalQ),
+          totalQuestions: cappedTotalQ,
+          bestStreak: profileFields.bestStreak,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const cur = lbSnap.data();
+        const curElo = clampInt(Number(cur.elo ?? 1200), 100, 4000);
+        const curGames = clampInt(Number(cur.gamesPlayed ?? 0), 0, 1_000_000);
+        const curWins = clampInt(Number(cur.wins ?? 0), 0, curGames);
+        const curTotalQ = clampInt(Number(cur.totalQuestions ?? 0), 0, 5_000_000);
+        const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, curTotalQ);
+        const curStreak = clampInt(Number(cur.bestStreak ?? 0), 0, 1_000_000);
+
+        const nextElo = clampInt(
+          profileFields.elo,
+          Math.max(100, curElo - 60),
+          Math.min(4000, curElo + 60)
+        );
+        const nextGames = clampInt(profileFields.gamesPlayed, curGames, curGames + 1);
+        const nextWins = clampInt(profileFields.wins, curWins, Math.min(nextGames, curWins + 1));
+        const nextTotalQ = clampInt(profileFields.totalQuestions, curTotalQ, curTotalQ + 5);
+        const nextCorrect = clampInt(
+          profileFields.totalCorrect,
+          curCorrect,
+          Math.min(nextTotalQ, curCorrect + 5)
+        );
+        const nextStreak = clampInt(profileFields.bestStreak, curStreak, curStreak + 1);
+
+        tx.update(leaderboardRef, {
+          nickname: profileFields.nickname,
+          instansiCode: profileFields.instansiCode,
+          elo: nextElo,
+          gamesPlayed: nextGames,
+          wins: nextWins,
+          correctAnswers: nextCorrect,
+          totalQuestions: nextTotalQ,
+          bestStreak: nextStreak,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 4. Record symmetrical outcome for the ghost player globally (ghost_stats + history)
+      if (validGhostUpdate && ghostBaseline && ghostRef && ghostHistoryRef) {
+        const gDelta = clampInt(validGhostUpdate.eloDelta, -60, 60);
+        const gScore = clampInt(validGhostUpdate.ghostScore, 0, 5);
+        const gTotalQ = clampInt(validGhostUpdate.totalQuestions, gScore, 5);
+        const gOutcome =
+          validGhostUpdate.outcome === "win" ||
+          validGhostUpdate.outcome === "loss" ||
+          validGhostUpdate.outcome === "draw"
+            ? validGhostUpdate.outcome
+            : "draw";
+
+        if (!ghostSnap || !ghostSnap.exists()) {
+          const initGames = clampInt(ghostBaseline.gamesPlayed + 1, 1, 50);
+          const initWins = clampInt(
+            ghostBaseline.wins + (gOutcome === "win" ? 1 : 0),
+            0,
+            initGames
+          );
+          const initDraws = clampInt(
+            ghostBaseline.draws + (gOutcome === "draw" ? 1 : 0),
+            0,
+            initGames
+          );
+          const initLosses = clampInt(
+            ghostBaseline.losses + (gOutcome === "loss" ? 1 : 0),
+            0,
+            initGames
+          );
+          const initTotalQ = clampInt(ghostBaseline.totalQuestions + gTotalQ, 0, 5_000_000);
+          const initCorrect = clampInt(ghostBaseline.correctAnswers + gScore, 0, initTotalQ);
+          const initStreak =
+            gOutcome === "win"
+              ? ghostBaseline.currentStreak + 1
+              : gOutcome === "loss"
+              ? 0
+              : ghostBaseline.currentStreak;
+          const initBest = Math.max(ghostBaseline.bestStreak, initStreak);
+
+          tx.set(ghostRef, {
+            ghostId: validGhostUpdate.ghostId,
+            nickname: sanitizeNickname(ghostBaseline.nickname),
+            instansiCode: sanitizeInstansiCode(ghostBaseline.instansiCode),
+            elo: clampInt(ghostBaseline.elo + gDelta, 800, 2200),
+            gamesPlayed: initGames,
+            wins: initWins,
+            draws: initDraws,
+            losses: initLosses,
+            correctAnswers: initCorrect,
+            totalQuestions: initTotalQ,
+            currentStreak: clampInt(initStreak, 0, 1_000_000),
+            bestStreak: clampInt(initBest, 0, 1_000_000),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const cur = ghostSnap.data();
+          const curElo = clampInt(Number(cur.elo ?? ghostBaseline.elo), 100, 4000);
+          const curGames = clampInt(Number(cur.gamesPlayed ?? ghostBaseline.gamesPlayed), 0, 1_000_000);
+          const curWins = clampInt(Number(cur.wins ?? 0), 0, curGames);
+          const curDraws = clampInt(Number(cur.draws ?? 0), 0, curGames);
+          const curLosses = clampInt(Number(cur.losses ?? 0), 0, curGames);
+          const curTotalQ = clampInt(Number(cur.totalQuestions ?? 0), 0, 5_000_000);
+          const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, curTotalQ);
+          const curStreak = clampInt(Number(cur.currentStreak ?? 0), 0, 1_000_000);
+          const curBest = clampInt(Number(cur.bestStreak ?? 0), 0, 1_000_000);
+
+          const nextGames = clampInt(curGames + 1, curGames, curGames + 1);
+          const nextWins = clampInt(curWins + (gOutcome === "win" ? 1 : 0), curWins, Math.min(nextGames, curWins + 1));
+          const nextDraws = clampInt(curDraws + (gOutcome === "draw" ? 1 : 0), curDraws, Math.min(nextGames, curDraws + 1));
+          const nextLosses = clampInt(curLosses + (gOutcome === "loss" ? 1 : 0), curLosses, Math.min(nextGames, curLosses + 1));
+          const nextTotalQ = clampInt(curTotalQ + gTotalQ, curTotalQ, curTotalQ + 5);
+          const nextCorrect = clampInt(curCorrect + gScore, curCorrect, Math.min(nextTotalQ, curCorrect + 5));
+          const nextStreak =
+            gOutcome === "win"
+              ? clampInt(curStreak + 1, 0, curStreak + 1)
+              : gOutcome === "loss"
+              ? 0
+              : curStreak;
+          const nextBest = clampInt(Math.max(curBest, nextStreak), curBest, curBest + 1);
+
+          tx.update(ghostRef, {
+            elo: clampInt(curElo + gDelta, Math.max(100, curElo - 60), Math.min(4000, curElo + 60)),
+            gamesPlayed: nextGames,
+            wins: nextWins,
+            draws: nextDraws,
+            losses: nextLosses,
+            correctAnswers: nextCorrect,
+            totalQuestions: nextTotalQ,
+            currentStreak: nextStreak,
+            bestStreak: nextBest,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(ghostHistoryRef, {
+          ghostId: validGhostUpdate.ghostId,
+          matchId: ghostMatchId,
+          timestamp: clampInt(Number(validGhostUpdate.timestamp || Date.now()), 1, 9_999_999_999_999),
+          difficulty: sanitizeDifficulty(validGhostUpdate.difficulty),
+          topic: sanitizeTopic(validGhostUpdate.topic),
+          isRanked: Boolean(validGhostUpdate.isRanked),
+          forfeited: Boolean(validGhostUpdate.forfeited),
+          ghostInstansi: sanitizeInstansiCode(ghostBaseline.instansiCode),
+          opponentId: uid,
+          opponentName: sanitizeNickname(validGhostUpdate.opponentName),
+          opponentInstansi: sanitizeInstansiCode(validGhostUpdate.opponentInstansi),
+          opponentElo: clampInt(validGhostUpdate.opponentElo, 100, 4000),
+          ghostScore: gScore,
+          opponentScore: clampInt(validGhostUpdate.opponentScore, 0, 5),
+          ghostPoints: clampInt(validGhostUpdate.ghostPoints, 0, 1000),
+          opponentPoints: clampInt(validGhostUpdate.opponentPoints, 0, 1000),
+          ghostTimeMs: clampInt(validGhostUpdate.ghostTimeMs, 0, 600_000),
+          opponentTimeMs: clampInt(validGhostUpdate.opponentTimeMs, 0, 600_000),
+          outcome: gOutcome,
+          eloDelta: clampInt(validGhostUpdate.eloDelta, -200, 200),
+          instansiDelta: clampInt(validGhostUpdate.instansiDelta, -50, 50),
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      // 5. Update deduplicated instansi_stats (Ranked cross-instansi matches)
+      const ghostDerivedInstansi = getGhostDerivedInstansiRatings();
       for (const { upd, ref, snap } of instansiSnaps) {
         const code = upd.instansiCode;
         const clampedDelta = clampInt(upd.eloDelta, -25, 25);
@@ -1107,23 +1773,24 @@ export async function commitMatchCompletion(params: {
         const totalQ = clampInt(upd.totalQuestions, 0, 5);
 
         if (!snap.exists()) {
-          const defaults = createDefaultInstansiRatings()[code];
-          const baseMatches = defaults?.matches ?? 320;
-          const baseCorrect = defaults?.correctAnswers ?? Math.round(baseMatches * 5 * 0.6);
-          const baseTotalQ = defaults?.totalQuestions ?? baseMatches * 5;
-          const baseElo = getInstansi(code).baseElo;
+          const defaults = ghostDerivedInstansi[code];
+          const baseElo = defaults?.elo ?? 1500;
+          const baseMatches = defaults?.matches ?? 0;
+          const baseWins = defaults?.wins ?? 0;
+          const baseCorrect = defaults?.correctAnswers ?? 0;
+          const baseTotalQ = defaults?.totalQuestions ?? 0;
           tx.set(ref, {
             code,
             elo: clampInt(baseElo + clampedDelta, 1000, 3000),
             matches: clampInt(baseMatches + 1, 0, 10_000_000),
-            wins: clampInt(Math.round(baseMatches * 0.5) + (upd.isWin ? 1 : 0), 0, 10_000_000),
+            wins: clampInt(baseWins + (upd.isWin ? 1 : 0), 0, 10_000_000),
             correctAnswers: clampInt(baseCorrect + correct, 0, 50_000_000),
             totalQuestions: clampInt(baseTotalQ + totalQ, 0, 50_000_000),
             updatedAt: serverTimestamp(),
           });
         } else {
           const cur = snap.data();
-          const curElo = clampInt(Number(cur.elo ?? getInstansi(code).baseElo), 1000, 3000);
+          const curElo = clampInt(Number(cur.elo ?? ghostDerivedInstansi[code]?.elo ?? 1500), 1000, 3000);
           const curMatches = clampInt(Number(cur.matches ?? 0), 0, 10_000_000);
           const curWins = clampInt(Number(cur.wins ?? 0), 0, 10_000_000);
           const curCorrect = clampInt(Number(cur.correctAnswers ?? 0), 0, 50_000_000);
@@ -1140,71 +1807,12 @@ export async function commitMatchCompletion(params: {
       }
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, "instansi_stats");
+    handleFirestoreError(error, OperationType.WRITE, `players/${uid}`);
   }
 }
 
 // =========================================================================
-// 6. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 WRITE LIFETIME PER BROWSER)
-// =========================================================================
-
-const GUEST_LOGGED_STORAGE_KEY = "duel_tiu_guest_logged_v1";
-const guestLogInFlight = new Set<string>();
-
-export async function registerGuestPlayerOnce(params: {
-  guestId: string;
-  instansiCode: string;
-}): Promise<void> {
-  const cleanId = resolveArenaPlayerId(params.guestId);
-  const cleanInstansi = sanitizeInstansiCode(params.instansiCode);
-  if (cleanId.length < 3) return;
-
-  try {
-    if (
-      typeof window !== "undefined" &&
-      window.localStorage.getItem(GUEST_LOGGED_STORAGE_KEY) === cleanId
-    ) {
-      return;
-    }
-  } catch {
-    // Ignore localStorage read restrictions
-  }
-
-  if (guestLogInFlight.has(cleanId)) return;
-  guestLogInFlight.add(cleanId);
-
-  const markLogged = () => {
-    try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(GUEST_LOGGED_STORAGE_KEY, cleanId);
-      }
-    } catch {
-      // Ignore localStorage write restrictions
-    }
-  };
-
-  try {
-    await setDoc(doc(db, "guest_players", cleanId), {
-      guestId: cleanId,
-      instansiCode: cleanInstansi,
-      createdAt: serverTimestamp(),
-    });
-    markLogged();
-  } catch (error) {
-    const code = (error as { code?: string })?.code ?? "";
-    // Write-once rule rejects updates if guestId doc already exists — mark as logged to skip future retries
-    if (code === "permission-denied") {
-      markLogged();
-      return;
-    }
-    // Best-effort counter: never disrupt gameplay on transient offline errors
-  } finally {
-    guestLogInFlight.delete(cleanId);
-  }
-}
-
-// =========================================================================
-// 7. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (BEST-EFFORT CLOUD SYNC)
+// 6. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (AUTH-BOUND)
 // =========================================================================
 
 function parsePlayerLeaderboardDoc(
@@ -1235,7 +1843,7 @@ function parsePlayerLeaderboardDoc(
 }
 
 export async function syncPlayerLeaderboardProfile(params: {
-  playerId: string;
+  playerId?: string;
   nickname: string;
   instansiCode: string;
   elo: number;
@@ -1245,8 +1853,8 @@ export async function syncPlayerLeaderboardProfile(params: {
   totalQuestions: number;
   bestStreak: number;
 }): Promise<boolean> {
-  const cleanId = resolveArenaPlayerId(params.playerId);
-  if (cleanId.length < 2) return false;
+  const uid = getAuthenticatedUid();
+  if (!uid) return false;
   const cleanName = sanitizeNickname(params.nickname);
   const cleanInstansi = sanitizeInstansiCode(params.instansiCode);
   const desiredElo = clampInt(params.elo, 100, 4000);
@@ -1256,14 +1864,14 @@ export async function syncPlayerLeaderboardProfile(params: {
   const desiredCorrect = clampInt(params.correctAnswers, 0, desiredTotalQ);
   const desiredStreak = clampInt(params.bestStreak, 0, 1_000_000);
 
-  const ref = doc(db, "player_leaderboard", cleanId);
+  const ref = doc(db, "player_leaderboard", uid);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         const cappedGames = clampInt(desiredGames, 0, 5000);
         tx.set(ref, {
-          playerId: cleanId,
+          playerId: uid,
           nickname: cleanName,
           instansiCode: cleanInstansi,
           elo: clampInt(desiredElo, 100, 2500),
@@ -1305,7 +1913,6 @@ export async function syncPlayerLeaderboardProfile(params: {
     });
     return true;
   } catch {
-    // Best-effort sync: if rules aren't deployed yet or offline, keep local UX intact
     return false;
   }
 }
@@ -1367,3 +1974,210 @@ export async function fetchIndividualLeaderboardPage(params: {
     return { entries: [], nextCursor: null, hasMore: false, synced: false };
   }
 }
+
+// =========================================================================
+// 7. GLOBAL EVOLVING GHOST PLAYER STATS & LAZY CLOUD HISTORY
+// =========================================================================
+
+function parseGhostStatDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData>
+): GhostStatsEntry | null {
+  const data = docSnap.data();
+  if (!data) return null;
+  const ghostId = String(data.ghostId ?? docSnap.id);
+  if (!isGhostPlayerId(ghostId)) return null;
+  const baseline = getGhostBaselineStats(ghostId);
+  const gamesPlayed = clampInt(Number(data.gamesPlayed ?? baseline?.gamesPlayed ?? 0), 0, 1_000_000);
+  const wins = clampInt(Number(data.wins ?? baseline?.wins ?? 0), 0, gamesPlayed);
+  const draws = clampInt(Number(data.draws ?? baseline?.draws ?? 0), 0, gamesPlayed);
+  const losses = clampInt(Number(data.losses ?? baseline?.losses ?? 0), 0, gamesPlayed);
+  const totalQuestions = clampInt(Number(data.totalQuestions ?? baseline?.totalQuestions ?? 0), 0, 5_000_000);
+  const correctAnswers = clampInt(Number(data.correctAnswers ?? baseline?.correctAnswers ?? 0), 0, totalQuestions);
+  const currentStreak = clampInt(Number(data.currentStreak ?? baseline?.currentStreak ?? 0), 0, 1_000_000);
+  const bestStreak = clampInt(Number(data.bestStreak ?? baseline?.bestStreak ?? 0), 0, 1_000_000);
+  return {
+    playerId: ghostId,
+    ghostId,
+    nickname: sanitizeNickname(String(data.nickname ?? baseline?.nickname ?? "PejuangSKD")),
+    instansiCode: sanitizeInstansiCode(String(data.instansiCode ?? baseline?.instansiCode ?? "kemenkeu")),
+    elo: clampInt(Number(data.elo ?? baseline?.elo ?? 1200), 100, 4000),
+    gamesPlayed,
+    wins,
+    draws,
+    losses,
+    correctAnswers,
+    totalQuestions,
+    currentStreak,
+    bestStreak,
+    isSeed: true,
+    isGhost: true,
+  };
+}
+
+function parseGhostHistoryDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData>
+): MatchHistoryItem | null {
+  const d = docSnap.data();
+  if (!d) return null;
+  const outcome =
+    d.outcome === "win" || d.outcome === "loss" || d.outcome === "draw" ? d.outcome : "draw";
+  return {
+    id: String(d.matchId ?? docSnap.id),
+    timestamp: Number(d.timestamp ?? Date.now()),
+    difficulty: sanitizeDifficulty(String(d.difficulty ?? "standard")),
+    topic: sanitizeTopic(String(d.topic ?? "campuran")),
+    isRanked: Boolean(d.isRanked),
+    forfeited: Boolean(d.forfeited),
+    matchMode: "online",
+    playerInstansi: sanitizeInstansiCode(String(d.ghostInstansi ?? "kemenkeu")),
+    opponentName: sanitizeNickname(String(d.opponentName ?? "Pejuang SKD")),
+    opponentInstansi: sanitizeInstansiCode(String(d.opponentInstansi ?? "kemenkeu")),
+    opponentElo: clampInt(Number(d.opponentElo ?? 1200), 100, 4000),
+    playerScore: clampInt(Number(d.ghostScore ?? 0), 0, 5),
+    opponentScore: clampInt(Number(d.opponentScore ?? 0), 0, 5),
+    playerPoints: clampInt(Number(d.ghostPoints ?? 0), 0, 1000),
+    opponentPoints: clampInt(Number(d.opponentPoints ?? 0), 0, 1000),
+    playerTimeMs: clampInt(Number(d.ghostTimeMs ?? 0), 0, 600_000),
+    opponentTimeMs: clampInt(Number(d.opponentTimeMs ?? 0), 0, 600_000),
+    outcome,
+    eloDelta: clampInt(Number(d.eloDelta ?? 0), -200, 200),
+    instansiDelta: clampInt(Number(d.instansiDelta ?? 0), -50, 50),
+  };
+}
+
+export async function fetchGhostStatsAll(): Promise<Record<string, GhostStatsEntry>> {
+  const path = "ghost_stats";
+  const result: Record<string, GhostStatsEntry> = {};
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where("elo", ">=", 100),
+        orderBy("elo", "desc"),
+        orderBy(documentId(), "asc"),
+        limit(50)
+      )
+    );
+    snap.forEach((docSnap) => {
+      const parsed = parseGhostStatDoc(docSnap);
+      if (parsed) result[parsed.ghostId] = parsed;
+    });
+    return result;
+  } catch (error) {
+    if (isMissingIndexError(error)) {
+      try {
+        const snap = await getDocs(
+          query(collection(db, path), where("elo", ">=", 100), limit(50))
+        );
+        snap.forEach((docSnap) => {
+          const parsed = parseGhostStatDoc(docSnap);
+          if (parsed) result[parsed.ghostId] = parsed;
+        });
+        return result;
+      } catch {
+        return result;
+      }
+    }
+    return result;
+  }
+}
+
+export async function fetchGhostHistoryCloud(ghostId: string): Promise<MatchHistoryItem[]> {
+  if (!isGhostPlayerId(ghostId)) return [];
+  const items: MatchHistoryItem[] = [];
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, "ghost_stats", ghostId, "history"),
+        where("ghostId", "==", ghostId),
+        orderBy("timestamp", "desc"),
+        orderBy(documentId(), "desc"),
+        limit(15)
+      )
+    );
+    snap.forEach((docSnap) => {
+      const parsed = parseGhostHistoryDoc(docSnap);
+      if (parsed) items.push(parsed);
+    });
+    return items;
+  } catch (error) {
+    if (isMissingIndexError(error)) {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, "ghost_stats", ghostId, "history"),
+            where("ghostId", "==", ghostId),
+            limit(15)
+          )
+        );
+        snap.forEach((docSnap) => {
+          const parsed = parseGhostHistoryDoc(docSnap);
+          if (parsed) items.push(parsed);
+        });
+        items.sort((a, b) => b.timestamp - a.timestamp);
+        return items;
+      } catch {
+        return items;
+      }
+    }
+    return items;
+  }
+}
+
+// =========================================================================
+// 8. ACTIVE REAL PLAYER COUNT (ZERO EXTRA WRITES, BOUNDED READS)
+// =========================================================================
+
+export async function fetchActiveRealPlayerCount(): Promise<number> {
+  const activeUids = new Set<string>();
+  const myUid = getAuthenticatedUid();
+  if (myUid) activeUids.add(myUid);
+
+  const now = Date.now();
+  const recentCutoffMs = now - 10 * 60 * 1000;
+
+  const [queueSnap, lbSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, "matchmaking_queue"),
+        where("status", "==", "waiting"),
+        limit(10)
+      )
+    ).catch(() => null),
+    getDocs(
+      query(
+        collection(db, "player_leaderboard"),
+        where("elo", ">=", 100),
+        limit(25)
+      )
+    ).catch(() => null),
+  ]);
+
+  if (queueSnap) {
+    queueSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      const pid = typeof d.playerId === "string" ? d.playerId : "";
+      const exp = Number(d.expiresAtMs ?? 0);
+      if (pid && exp > now) {
+        activeUids.add(pid);
+      }
+    });
+  }
+
+  if (lbSnap) {
+    lbSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      const pid = typeof d.playerId === "string" ? d.playerId : docSnap.id;
+      const updatedAt = d.updatedAt as { toMillis?: () => number } | undefined;
+      const updatedMs = typeof updatedAt?.toMillis === "function" ? updatedAt.toMillis() : 0;
+      if (pid && updatedMs >= recentCutoffMs) {
+        activeUids.add(pid);
+      }
+    });
+  }
+
+  return Math.max(1, activeUids.size);
+}
+

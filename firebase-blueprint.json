@@ -575,6 +575,94 @@
         "bestStreak",
         "updatedAt"
       ]
+    },
+    "GhostStat": {
+      "title": "GhostStat",
+      "description": "Globally evolving statistics for one of the 47 ghost players (ghost-01..ghost-47), updated atomically after duels against verified players.",
+      "type": "object",
+      "properties": {
+        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$" },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "instansiCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "elo": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "wins": { "type": "number" },
+        "draws": { "type": "number" },
+        "losses": { "type": "number" },
+        "correctAnswers": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "bestStreak": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ghostId",
+        "nickname",
+        "instansiCode",
+        "elo",
+        "gamesPlayed",
+        "wins",
+        "draws",
+        "losses",
+        "correctAnswers",
+        "totalQuestions",
+        "currentStreak",
+        "bestStreak",
+        "updatedAt"
+      ]
+    },
+    "GhostMatchHistory": {
+      "title": "GhostMatchHistory",
+      "description": "Append-only match record for a ghost player's duel against a verified Google-authenticated player.",
+      "type": "object",
+      "properties": {
+        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$" },
+        "matchId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "timestamp": { "type": "number" },
+        "difficulty": { "type": "string", "enum": ["standard", "hots"] },
+        "topic": { "type": "string" },
+        "isRanked": { "type": "boolean" },
+        "forfeited": { "type": "boolean" },
+        "ghostInstansi": { "type": "string" },
+        "opponentId": { "type": "string" },
+        "opponentName": { "type": "string" },
+        "opponentInstansi": { "type": "string" },
+        "opponentElo": { "type": "number" },
+        "ghostScore": { "type": "number" },
+        "opponentScore": { "type": "number" },
+        "ghostPoints": { "type": "number" },
+        "opponentPoints": { "type": "number" },
+        "ghostTimeMs": { "type": "number" },
+        "opponentTimeMs": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["win", "draw", "loss"] },
+        "eloDelta": { "type": "number" },
+        "instansiDelta": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ghostId",
+        "matchId",
+        "timestamp",
+        "difficulty",
+        "topic",
+        "isRanked",
+        "forfeited",
+        "ghostInstansi",
+        "opponentId",
+        "opponentName",
+        "opponentInstansi",
+        "opponentElo",
+        "ghostScore",
+        "opponentScore",
+        "ghostPoints",
+        "opponentPoints",
+        "ghostTimeMs",
+        "opponentTimeMs",
+        "outcome",
+        "eloDelta",
+        "instansiDelta",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -592,19 +680,27 @@
     },
     "/player_leaderboard/{playerId}": {
       "schema": { "$ref": "#/entities/PlayerLeaderboardEntry" },
-      "description": "Global individual player leaderboard rankings with bounded reads and anti-cheat delta caps."
+      "description": "Global individual player leaderboard rankings bound to verified Google Auth UIDs with bounded reads and anti-cheat delta caps."
+    },
+    "/ghost_stats/{ghostId}": {
+      "schema": { "$ref": "#/entities/GhostStat" },
+      "description": "Globally evolving statistics for the 47 ghost players, updated atomically on duels with verified players."
+    },
+    "/ghost_stats/{ghostId}/history/{matchId}": {
+      "schema": { "$ref": "#/entities/GhostMatchHistory" },
+      "description": "Append-only match history for duels between ghost players and verified Google-authenticated users."
     },
     "/guest_players/{guestId}": {
       "schema": { "$ref": "#/entities/GuestPlayer" },
-      "description": "Write-once zero-PII guest registry (1 doc per guestId, client read/update/delete disabled)."
+      "description": "Retired anonymous guest registry (disabled after mandatory Google Sign-In)."
     },
     "/players/{playerId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
-      "description": "Disabled legacy cloud player profiles."
+      "description": "Owner-scoped cloud player profiles bound to Google Auth UID for cross-device Elo, stats, achievements, and challenges."
     },
     "/players/{playerId}/history/{matchId}": {
       "schema": { "$ref": "#/entities/PlayerMatchHistory" },
-      "description": "Disabled legacy per-player match history subcollection."
+      "description": "Owner-scoped append-only match history subcollection with paginated reads (10/page)."
     }
   }
 }

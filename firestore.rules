@@ -9,7 +9,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL HARDENED PRIMITIVES (SCHEMA & BOUND GUARDS)
+    // GLOBAL HARDENED PRIMITIVES (AUTH, SCHEMA & BOUND GUARDS)
     // =========================================================================
 
     function incoming() {
@@ -20,8 +20,24 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGhostId(id) {
+      return id is string && id.size() == 8 && id.matches('^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$');
     }
 
     function isValidInstansiCode(code) {
@@ -154,15 +170,6 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidGuestPlayer(data, guestId) {
-      return data.keys().hasAll(['guestId', 'instansiCode', 'createdAt'])
-        && data.keys().hasOnly(['guestId', 'instansiCode', 'createdAt'])
-        && data.guestId == guestId
-        && isValidId(data.guestId) && data.guestId.size() >= 3 && data.guestId.size() <= 64
-        && isValidInstansiCode(data.instansiCode)
-        && data.createdAt is timestamp;
-    }
-
     function isValidPlayerLeaderboardEntry(data, playerId) {
       return data.keys().hasAll([
           'playerId', 'nickname', 'instansiCode', 'elo',
@@ -175,6 +182,7 @@ service cloud.firestore {
           'bestStreak', 'updatedAt'
         ])
         && data.playerId == playerId
+        && data.playerId == request.auth.uid
         && isValidId(data.playerId) && data.playerId.size() <= 64
         && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
         && isValidInstansiCode(data.instansiCode)
@@ -187,6 +195,158 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPlayerProfile(data, playerId) {
+      return data.keys().hasAll([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed',
+          'wins', 'draws', 'losses', 'totalCorrect', 'totalQuestions',
+          'currentStreak', 'bestStreak', 'topicElos', 'playedTopics',
+          'achievements', 'headToHead', 'daily', 'weekly', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed',
+          'wins', 'draws', 'losses', 'totalCorrect', 'totalQuestions',
+          'currentStreak', 'bestStreak', 'topicElos', 'playedTopics',
+          'achievements', 'headToHead', 'daily', 'weekly', 'createdAt', 'updatedAt'
+        ])
+        && data.playerId == playerId
+        && data.playerId == request.auth.uid
+        && isValidId(data.playerId) && data.playerId.size() <= 64
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
+        && isValidInstansiCode(data.instansiCode)
+        && data.elo is int && data.elo >= 100 && data.elo <= 4000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+        && data.draws is int && data.draws >= 0 && data.draws <= 1000000
+        && data.losses is int && data.losses >= 0 && data.losses <= 1000000
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 5000000
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 5000000
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 1000000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000000
+        && data.topicElos is map && data.topicElos.size() <= 20
+        && data.playedTopics is list && data.playedTopics.size() <= 20
+        && (data.playedTopics.size() == 0 || data.playedTopics[0] is string)
+        && data.achievements is list && data.achievements.size() <= 30
+        && (data.achievements.size() == 0 || data.achievements[0] is string)
+        && data.headToHead is map && data.headToHead.size() <= 30
+        && data.daily is map && data.daily.size() <= 10
+        && data.weekly is map && data.weekly.size() <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryRecord(data, playerId, matchId) {
+      return data.keys().hasAll([
+          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic',
+          'isRanked', 'forfeited', 'matchMode', 'playerInstansi',
+          'opponentName', 'opponentInstansi', 'opponentElo',
+          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
+          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta',
+          'instansiDelta', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'matchId', 'timestamp', 'difficulty', 'topic',
+          'isRanked', 'forfeited', 'matchMode', 'playerInstansi',
+          'opponentName', 'opponentInstansi', 'opponentElo',
+          'playerScore', 'opponentScore', 'playerPoints', 'opponentPoints',
+          'playerTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta',
+          'instansiDelta', 'createdAt'
+        ])
+        && data.playerId == playerId
+        && data.playerId == request.auth.uid
+        && data.matchId == matchId
+        && isValidId(data.matchId) && data.matchId.size() <= 64
+        && data.timestamp is int && data.timestamp > 0
+        && isValidDifficulty(data.difficulty)
+        && isValidTopic(data.topic)
+        && data.isRanked is bool
+        && data.forfeited is bool
+        && data.matchMode is string && data.matchMode in ['online', 'bot', 'friend']
+        && isValidInstansiCode(data.playerInstansi)
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 24
+        && isValidInstansiCode(data.opponentInstansi)
+        && data.opponentElo is int && data.opponentElo >= 100 && data.opponentElo <= 4000
+        && data.playerScore is int && data.playerScore >= 0 && data.playerScore <= 5
+        && data.opponentScore is int && data.opponentScore >= 0 && data.opponentScore <= 5
+        && data.playerPoints is int && data.playerPoints >= 0 && data.playerPoints <= 1000
+        && data.opponentPoints is int && data.opponentPoints >= 0 && data.opponentPoints <= 1000
+        && data.playerTimeMs is int && data.playerTimeMs >= 0 && data.playerTimeMs <= 600000
+        && data.opponentTimeMs is int && data.opponentTimeMs >= 0 && data.opponentTimeMs <= 600000
+        && data.outcome is string && data.outcome in ['win', 'draw', 'loss']
+        && data.eloDelta is int && data.eloDelta >= -200 && data.eloDelta <= 200
+        && data.instansiDelta is int && data.instansiDelta >= -50 && data.instansiDelta <= 50
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGhostStat(data, ghostId) {
+      return data.keys().hasAll([
+          'ghostId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed',
+          'wins', 'draws', 'losses', 'correctAnswers', 'totalQuestions',
+          'currentStreak', 'bestStreak', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ghostId', 'nickname', 'instansiCode', 'elo', 'gamesPlayed',
+          'wins', 'draws', 'losses', 'correctAnswers', 'totalQuestions',
+          'currentStreak', 'bestStreak', 'updatedAt'
+        ])
+        && data.ghostId == ghostId
+        && isValidGhostId(data.ghostId)
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 24
+        && isValidInstansiCode(data.instansiCode)
+        && data.elo is int && data.elo >= 100 && data.elo <= 4000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.wins is int && data.wins >= 0 && data.wins <= data.gamesPlayed
+        && data.draws is int && data.draws >= 0 && data.draws <= data.gamesPlayed
+        && data.losses is int && data.losses >= 0 && data.losses <= data.gamesPlayed
+        && data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 5000000
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 1000000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGhostHistoryRecord(data, ghostId, matchId) {
+      return data.keys().hasAll([
+          'ghostId', 'matchId', 'timestamp', 'difficulty', 'topic',
+          'isRanked', 'forfeited', 'ghostInstansi', 'opponentId',
+          'opponentName', 'opponentInstansi', 'opponentElo',
+          'ghostScore', 'opponentScore', 'ghostPoints', 'opponentPoints',
+          'ghostTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta',
+          'instansiDelta', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ghostId', 'matchId', 'timestamp', 'difficulty', 'topic',
+          'isRanked', 'forfeited', 'ghostInstansi', 'opponentId',
+          'opponentName', 'opponentInstansi', 'opponentElo',
+          'ghostScore', 'opponentScore', 'ghostPoints', 'opponentPoints',
+          'ghostTimeMs', 'opponentTimeMs', 'outcome', 'eloDelta',
+          'instansiDelta', 'createdAt'
+        ])
+        && data.ghostId == ghostId
+        && isValidGhostId(data.ghostId)
+        && data.matchId == matchId
+        && isValidId(data.matchId) && data.matchId.size() <= 64
+        && data.timestamp is int && data.timestamp > 0
+        && isValidDifficulty(data.difficulty)
+        && isValidTopic(data.topic)
+        && data.isRanked is bool
+        && data.forfeited is bool
+        && isValidInstansiCode(data.ghostInstansi)
+        && isValidId(data.opponentId) && data.opponentId.size() <= 64
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 24
+        && isValidInstansiCode(data.opponentInstansi)
+        && data.opponentElo is int && data.opponentElo >= 100 && data.opponentElo <= 4000
+        && data.ghostScore is int && data.ghostScore >= 0 && data.ghostScore <= 5
+        && data.opponentScore is int && data.opponentScore >= 0 && data.opponentScore <= 5
+        && data.ghostPoints is int && data.ghostPoints >= 0 && data.ghostPoints <= 1000
+        && data.opponentPoints is int && data.opponentPoints >= 0 && data.opponentPoints <= 1000
+        && data.ghostTimeMs is int && data.ghostTimeMs >= 0 && data.ghostTimeMs <= 600000
+        && data.opponentTimeMs is int && data.opponentTimeMs >= 0 && data.opponentTimeMs <= 600000
+        && data.outcome is string && data.outcome in ['win', 'draw', 'loss']
+        && data.eloDelta is int && data.eloDelta >= -200 && data.eloDelta <= 200
+        && data.instansiDelta is int && data.instansiDelta >= -50 && data.instansiDelta <= 50
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // STARTUP CONNECTION CHECK DOC
     // =========================================================================
@@ -197,24 +357,28 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 1. MATCHMAKING QUEUE (GUEST + AUTH ARENA, BOUNDED LIST & ATOMIC CLAIM)
+    // 1. MATCHMAKING QUEUE (AUTH-BOUND, BOUNDED LIST & ATOMIC CLAIM)
     // =========================================================================
 
     match /matchmaking_queue/{ticketId} {
-      allow get: if isValidId(ticketId);
+      allow get: if isSignedIn() && isValidId(ticketId);
 
-      allow list: if resource.data.status == 'waiting'
+      allow list: if isSignedIn()
+        && resource.data.status == 'waiting'
         && request.query.limit <= 10;
 
-      allow create: if isValidId(ticketId)
+      allow create: if isVerified()
+        && isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
+        && incoming().playerId == request.auth.uid
         && incoming().status == 'waiting'
         && incoming().roomId == ''
         && incoming().matchedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(ticketId)
+      allow update: if isVerified()
+        && isValidId(ticketId)
         && isValidMatchmakingTicket(incoming())
         && existing().status == 'waiting'
         && incoming().createdAt == existing().createdAt
@@ -228,6 +392,7 @@ service cloud.firestore {
             incoming().status == 'matched'
             && isValidId(incoming().roomId)
             && isValidId(incoming().matchedBy)
+            && incoming().matchedBy == request.auth.uid
             && incoming().matchedBy != existing().playerId
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId', 'matchedBy', 'updatedAt'])
             && existsAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId))
@@ -235,28 +400,32 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/duel_rooms/$(incoming().roomId)).data.guestId == incoming().matchedBy
           )
           ||
-          // Action 2: Waiting ticket cancelled
+          // Action 2: Ticket owner cancels waiting ticket
           (
-            incoming().status == 'cancelled'
+            existing().playerId == request.auth.uid
+            && incoming().status == 'cancelled'
             && incoming().roomId == ''
             && incoming().matchedBy == ''
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 
-      allow delete: if isValidId(ticketId)
+      allow delete: if isVerified()
+        && isValidId(ticketId)
+        && existing().playerId == request.auth.uid
         && existing().status != 'matched';
     }
 
     // =========================================================================
-    // 2. LIVE DUEL ROOMS (GUEST + AUTH ARENA, DIRECT DOC ACCESS — NO LISTING)
+    // 2. LIVE DUEL ROOMS (AUTH-BOUND PARTICIPANTS, DIRECT ACCESS — NO LISTING)
     // =========================================================================
 
     match /duel_rooms/{roomId} {
-      allow get: if isValidId(roomId);
+      allow get: if isSignedIn() && isValidId(roomId);
       allow list: if false;
 
-      allow create: if isValidId(roomId)
+      allow create: if isVerified()
+        && isValidId(roomId)
         && isValidDuelRoom(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -270,7 +439,8 @@ service cloud.firestore {
         && (
           // Action 1: Host creates a waiting Friend room
           (
-            incoming().mode == 'friend'
+            incoming().hostId == request.auth.uid
+            && incoming().mode == 'friend'
             && incoming().status == 'waiting'
             && incoming().guestId == ''
             && incoming().isRanked == false
@@ -278,7 +448,8 @@ service cloud.firestore {
           ||
           // Action 2: Opponent claims a matchmaking ticket and spawns a Ranked room
           (
-            incoming().mode == 'ranked'
+            incoming().guestId == request.auth.uid
+            && incoming().mode == 'ranked'
             && incoming().status == 'ready'
             && isValidId(incoming().guestId)
             && incoming().hostId != incoming().guestId
@@ -286,7 +457,8 @@ service cloud.firestore {
           ||
           // Action 3: Participant spawns an Unranked Rematch room
           (
-            incoming().mode == 'friend'
+            (incoming().hostId == request.auth.uid || incoming().guestId == request.auth.uid)
+            && incoming().mode == 'friend'
             && incoming().status == 'ready'
             && incoming().isRanked == false
             && isValidId(incoming().guestId)
@@ -294,7 +466,8 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isValidId(roomId)
+      allow update: if isVerified()
+        && isValidId(roomId)
         && isValidDuelRoom(incoming())
         && existing().status != 'cancelled'
         && incoming().roomCode == existing().roomCode
@@ -317,6 +490,7 @@ service cloud.firestore {
             existing().status == 'waiting'
             && existing().guestId == ''
             && isValidId(incoming().guestId)
+            && incoming().guestId == request.auth.uid
             && incoming().guestId != existing().hostId
             && incoming().guestName.size() >= 1
             && isValidInstansiCode(incoming().guestInstansi)
@@ -328,14 +502,16 @@ service cloud.firestore {
           ||
           // Action 2: Host cancels waiting Friend room
           (
-            existing().status == 'waiting'
+            existing().hostId == request.auth.uid
+            && existing().status == 'waiting'
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
           ||
-          // Action 3: Advance round or mark room finished
+          // Action 3: Participant advances round or marks room finished
           (
-            existing().status in ['ready', 'playing']
+            (existing().hostId == request.auth.uid || existing().guestId == request.auth.uid)
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['playing', 'finished']
             && incoming().currentRound >= existing().currentRound
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -345,7 +521,8 @@ service cloud.firestore {
           ||
           // Action 4: Host submits answer for current round
           (
-            existing().status in ['ready', 'playing']
+            existing().hostId == request.auth.uid
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'hostAnswers', 'status', 'updatedAt'
@@ -354,7 +531,8 @@ service cloud.firestore {
           ||
           // Action 5: Guest submits answer for current round
           (
-            existing().status in ['ready', 'playing']
+            existing().guestId == request.auth.uid
+            && existing().status in ['ready', 'playing']
             && incoming().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'guestAnswers', 'status', 'updatedAt'
@@ -363,30 +541,31 @@ service cloud.firestore {
           ||
           // Action 6: Host sends live quick reaction
           (
-            existing().status in ['ready', 'playing']
+            existing().hostId == request.auth.uid
+            && existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['hostReaction', 'updatedAt'])
           )
           ||
           // Action 7: Guest sends live quick reaction
           (
-            existing().status in ['ready', 'playing']
+            existing().guestId == request.auth.uid
+            && existing().status in ['ready', 'playing']
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestReaction', 'updatedAt'])
           )
           ||
           // Action 8: Participant forfeits match
           (
-            existing().status in ['ready', 'playing']
+            (existing().hostId == request.auth.uid || existing().guestId == request.auth.uid)
+            && existing().status in ['ready', 'playing']
             && incoming().status == 'forfeited'
-            && (
-              incoming().forfeitedBy == existing().hostId
-              || incoming().forfeitedBy == existing().guestId
-            )
+            && incoming().forfeitedBy == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'forfeitedBy', 'updatedAt'])
           )
           ||
           // Action 9a: Host requests rematch
           (
-            existing().status in ['finished', 'forfeited']
+            existing().hostId == request.auth.uid
+            && existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && incoming().hostRematch == true
             && incoming().guestRematch == existing().guestRematch
@@ -396,7 +575,8 @@ service cloud.firestore {
           ||
           // Action 9b: Guest requests rematch
           (
-            existing().status in ['finished', 'forfeited']
+            existing().guestId == request.auth.uid
+            && existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && incoming().guestRematch == true
             && incoming().hostRematch == existing().hostRematch
@@ -406,7 +586,8 @@ service cloud.firestore {
           ||
           // Action 9c: Second participant accepts rematch and atomically spawns new room
           (
-            existing().status in ['finished', 'forfeited']
+            (existing().hostId == request.auth.uid || existing().guestId == request.auth.uid)
+            && existing().status in ['finished', 'forfeited']
             && incoming().status == existing().status
             && existing().rematchRoomId == ''
             && (existing().hostRematch == true || existing().guestRematch == true)
@@ -424,19 +605,22 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 3. GLOBAL INSTANSI LEADERBOARD STATS (BOUNDED PAGINATED READS + DELTA CAPS)
+    // 3. GLOBAL INSTANSI LEADERBOARD STATS (AUTH-BOUND, PAGINATED + DELTA CAPS)
     // =========================================================================
 
     match /instansi_stats/{instansiCode} {
-      allow get: if isValidInstansiCode(instansiCode);
-      allow list: if resource.data.elo >= 1000
+      allow get: if isSignedIn() && isValidInstansiCode(instansiCode);
+      allow list: if isSignedIn()
+        && resource.data.elo >= 1000
         && request.query.limit <= 15;
 
-      allow create: if isValidInstansiCode(instansiCode)
+      allow create: if isVerified()
+        && isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidInstansiCode(instansiCode)
+      allow update: if isVerified()
+        && isValidInstansiCode(instansiCode)
         && isValidInstansiStat(incoming(), instansiCode)
         && incoming().code == existing().code
         && incoming().updatedAt == request.time
@@ -458,23 +642,150 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (BOUNDED READS + DELTA CAPS)
+    // 4. GLOBAL INDIVIDUAL PLAYER LEADERBOARD (OWNER-ONLY WRITE + DELTA CAPS)
     // =========================================================================
 
     match /player_leaderboard/{playerId} {
-      allow get: if isValidId(playerId);
-      allow list: if resource.data.elo >= 100
+      allow get: if isSignedIn() && isValidId(playerId);
+      allow list: if isSignedIn()
+        && resource.data.elo >= 100
         && request.query.limit <= 25;
 
-      allow create: if isValidId(playerId)
+      allow create: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
         && isValidPlayerLeaderboardEntry(incoming(), playerId)
         && incoming().elo <= 2500
         && incoming().gamesPlayed <= 5000
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(playerId)
+      allow update: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
         && isValidPlayerLeaderboardEntry(incoming(), playerId)
         && incoming().playerId == existing().playerId
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Identity update only (nickname / instansi)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'instansiCode', 'updatedAt'])
+          )
+          ||
+          // Action 2: Match completion stat update (strict single-match delta caps)
+          (
+            incoming().elo >= existing().elo - 60
+            && incoming().elo <= existing().elo + 60
+            && incoming().gamesPlayed >= existing().gamesPlayed
+            && incoming().gamesPlayed <= existing().gamesPlayed + 1
+            && incoming().wins >= existing().wins
+            && incoming().wins <= existing().wins + 1
+            && incoming().correctAnswers >= existing().correctAnswers
+            && incoming().correctAnswers <= existing().correctAnswers + 5
+            && incoming().totalQuestions >= existing().totalQuestions
+            && incoming().totalQuestions <= existing().totalQuestions + 5
+            && incoming().bestStreak >= existing().bestStreak
+            && incoming().bestStreak <= existing().bestStreak + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins',
+              'correctAnswers', 'totalQuestions', 'bestStreak', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 5. OWNER-ONLY CLOUD PROFILES & PAGINATED MATCH HISTORY
+    // =========================================================================
+
+    match /players/{playerId} {
+      allow get: if isOwner(playerId) && isValidId(playerId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isOwner(playerId)
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Identity update (nickname / instansi)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'instansiCode', 'updatedAt'])
+          )
+          ||
+          // Action 2: Full match progress & stats update
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'instansiCode', 'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+              'totalCorrect', 'totalQuestions', 'currentStreak', 'bestStreak',
+              'topicElos', 'playedTopics', 'achievements', 'headToHead',
+              'daily', 'weekly', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      match /history/{matchId} {
+        allow get: if isOwner(playerId)
+          && isValidId(playerId)
+          && isValidId(matchId)
+          && exists(/databases/$(database)/documents/players/$(playerId));
+
+        allow list: if isOwner(playerId)
+          && isValidId(playerId)
+          && resource.data.playerId == request.auth.uid
+          && request.query.limit <= 20;
+
+        allow create: if isVerified()
+          && isOwner(playerId)
+          && isValidId(playerId)
+          && isValidId(matchId)
+          && isValidHistoryRecord(incoming(), playerId, matchId)
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/players/$(playerId))
+            || existsAfter(/databases/$(database)/documents/players/$(playerId))
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // 6. GLOBAL EVOLVING GHOST PLAYERS (STRICT 47 IDS + SINGLE-MATCH DELTA CAPS)
+    // =========================================================================
+
+    match /ghost_stats/{ghostId} {
+      allow get: if isSignedIn() && isValidGhostId(ghostId);
+      allow list: if isSignedIn()
+        && resource.data.elo >= 100
+        && request.query.limit <= 50;
+
+      allow create: if isVerified()
+        && isValidGhostId(ghostId)
+        && isValidGhostStat(incoming(), ghostId)
+        && incoming().elo >= 800
+        && incoming().elo <= 2200
+        && incoming().gamesPlayed <= 50
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidGhostId(ghostId)
+        && isValidGhostStat(incoming(), ghostId)
+        && incoming().ghostId == existing().ghostId
+        && incoming().nickname == existing().nickname
+        && incoming().instansiCode == existing().instansiCode
         && incoming().updatedAt == request.time
         && incoming().elo >= existing().elo - 60
         && incoming().elo <= existing().elo + 60
@@ -482,40 +793,56 @@ service cloud.firestore {
         && incoming().gamesPlayed <= existing().gamesPlayed + 1
         && incoming().wins >= existing().wins
         && incoming().wins <= existing().wins + 1
+        && incoming().draws >= existing().draws
+        && incoming().draws <= existing().draws + 1
+        && incoming().losses >= existing().losses
+        && incoming().losses <= existing().losses + 1
         && incoming().correctAnswers >= existing().correctAnswers
         && incoming().correctAnswers <= existing().correctAnswers + 5
         && incoming().totalQuestions >= existing().totalQuestions
         && incoming().totalQuestions <= existing().totalQuestions + 5
+        && incoming().currentStreak >= 0
+        && incoming().currentStreak <= existing().currentStreak + 1
         && incoming().bestStreak >= existing().bestStreak
-        && incoming().bestStreak <= existing().bestStreak + 1;
+        && incoming().bestStreak <= existing().bestStreak + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'elo', 'gamesPlayed', 'wins', 'draws', 'losses',
+          'correctAnswers', 'totalQuestions', 'currentStreak', 'bestStreak', 'updatedAt'
+        ]);
 
       allow delete: if false;
+
+      match /history/{matchId} {
+        allow get: if isSignedIn()
+          && isValidGhostId(ghostId)
+          && isValidId(matchId);
+
+        allow list: if isSignedIn()
+          && isValidGhostId(ghostId)
+          && resource.data.ghostId == ghostId
+          && request.query.limit <= 15;
+
+        allow create: if isVerified()
+          && isValidGhostId(ghostId)
+          && isValidId(matchId)
+          && isValidGhostHistoryRecord(incoming(), ghostId, matchId)
+          && incoming().opponentId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/ghost_stats/$(ghostId))
+            || existsAfter(/databases/$(database)/documents/ghost_stats/$(ghostId))
+          );
+
+        allow update, delete: if false;
+      }
     }
 
     // =========================================================================
-    // 5. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 DOC PER GUEST ID, NO READS)
+    // 7. RETIRED GUEST REGISTRY (CLOSED — ACCOUNTS TRACKED IN /players/{uid})
     // =========================================================================
 
     match /guest_players/{guestId} {
-      allow read: if false;
-
-      allow create: if isValidId(guestId)
-        && isValidGuestPlayer(incoming(), guestId)
-        && incoming().createdAt == request.time;
-
-      allow update, delete: if false;
-    }
-
-    // =========================================================================
-    // 5. UNUSED CLOUD PROFILES (DISABLED — PROFILES & HISTORY STAY LOCAL)
-    // =========================================================================
-
-    match /players/{playerId} {
       allow read, write: if false;
-
-      match /history/{matchId} {
-        allow read, write: if false;
-      }
     }
   }
 }

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "firebase/auth";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -18,6 +19,7 @@ import {
   Hourglass,
   ListChecks,
   Loader2,
+  LogIn,
   LogOut,
   Music,
   Pencil,
@@ -58,7 +60,6 @@ import {
   createDefaultDaily,
   createDefaultDuelState,
   createDefaultWeekly,
-  createSimulatedOpponent,
   determineDuelOutcome,
   formatSeconds,
   formatSecondsShort,
@@ -72,7 +73,6 @@ import {
   planOpponentAnswers,
   readDuelState,
   saveDuelState,
-  SEEDED_INDIVIDUAL_LEADERBOARD,
   type DuelState,
   type IndividualRankEntry,
   type Instansi,
@@ -80,6 +80,17 @@ import {
   type MatchHistoryItem,
   type PlannedOpponentAnswer,
 } from "@/lib/duel-instansi";
+import {
+  formatRelativeTimeAgo,
+  getActiveGhostIds,
+  getGhostBaselineStats,
+  getGhostLeaderboardBaseline,
+  getGhostSeedHistoryItems,
+  isGhostPlayerId,
+  pickActiveGhostOpponent,
+  rollProgressiveGhostFallbackDelayMs,
+  type GhostStatsEntry,
+} from "@/lib/ghost-ledger";
 import {
   DUEL_TIME_LIMIT_SEC,
   DUEL_TOPICS,
@@ -104,18 +115,29 @@ import {
   warmUpAudio,
 } from "@/lib/game-sound";
 import {
+  formatGoogleAuthError,
+  resolvePendingRedirectAuth,
+  signInWithGoogle,
+  signOutAccount,
+  subscribeAuthState,
+} from "@/lib/firebase";
+import {
   advanceLiveRoomRound,
   cancelLiveFriendRoom,
   cancelQueueTicket,
   commitMatchCompletion,
   createLiveFriendRoom,
+  fetchActiveRealPlayerCount,
+  fetchGhostHistoryCloud,
+  fetchGhostStatsAll,
   fetchIndividualLeaderboardPage,
   fetchInstansiLeaderboardPage,
   fetchLobbyTopInstansi,
+  fetchPlayerHistoryPage,
+  fetchPlayerProfileFromCloud,
   forfeitLiveRoom,
   joinLiveFriendRoom,
   normalizeFriendRoomCode,
-  registerGuestPlayerOnce,
   requestLiveRematch,
   rescanRankedQueueWide,
   sendLiveRoomReaction,
@@ -123,13 +145,18 @@ import {
   submitLiveRoomAnswer,
   subscribeDuelRoom,
   subscribeQueueTicket,
-  syncPlayerLeaderboardProfile,
+  syncPlayerProfileToCloud,
+  updatePlayerIdentityFields,
   type DuelRoomDoc,
   type FirestoreCursor,
+  type GhostMatchOutcomeUpdate,
   type InstansiMatchDelta,
   type RoomAnswerRecord,
   type RoomRole,
 } from "@/lib/realtime-duel";
+
+const PENDING_ROOM_SESSION_KEY = "duel_tiu_pending_room_v1";
+const LAST_ACCOUNT_UID_KEY = "duel_tiu_last_uid_v1";
 
 type NavTab = "main" | "peringkat" | "tantangan" | "statistik";
 type ScreenPhase =
@@ -432,6 +459,23 @@ export function DuelTiuApp() {
   }, []);
 
   const isOnline = isNetworkOnline && globalSynced;
+  const [activeRealCount, setActiveRealCount] = useState(1);
+  const [onlineTickMs, setOnlineTickMs] = useState(() => Date.now());
+  const onlineFetchedAtRef = useRef<number>(0);
+
+  const onlinePlayerCount = useMemo(
+    () => getActiveGhostIds(onlineTickMs).size + Math.max(1, activeRealCount),
+    [onlineTickMs, activeRealCount]
+  );
+
+  // Mandatory Google Auth & Cloud Sync state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // On-demand pagination state for Peringkat Instansi & Individu
   const [leaderboardHasMore, setLeaderboardHasMore] = useState(false);
@@ -441,11 +485,15 @@ export function DuelTiuApp() {
   const [rankMode, setRankMode] = useState<"instansi" | "individu">("instansi");
   const [sidebarRankMode, setSidebarRankMode] = useState<"instansi" | "individu">("instansi");
   const [indivCloudEntries, setIndivCloudEntries] = useState<Record<string, IndividualRankEntry>>({});
+  const [ghostCloudStats, setGhostCloudStats] = useState<Record<string, GhostStatsEntry>>({});
   const [indivLoading, setIndivLoading] = useState(false);
   const [indivSynced, setIndivSynced] = useState(false);
   const [indivHasMore, setIndivHasMore] = useState(false);
   const [indivSearch, setIndivSearch] = useState("");
   const [indivScope, setIndivScope] = useState<"semua" | "instansiku">("semua");
+  const [selectedPlayerProfileId, setSelectedPlayerProfileId] = useState<string | null>(null);
+  const [ghostHistoryCache, setGhostHistoryCache] = useState<Record<string, MatchHistoryItem[]>>({});
+  const [ghostHistoryLoading, setGhostHistoryLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("main");
   const [phase, setPhase] = useState<ScreenPhase>("lobby");
@@ -498,6 +546,8 @@ export function DuelTiuApp() {
   const [matchDifficulty, setMatchDifficulty] = useState<DuelDifficulty>("standard");
   const [matchTopic, setMatchTopic] = useState<DuelTopicFilter>("campuran");
   const [opponent, setOpponent] = useState<{
+    ghostId?: string;
+    gamesPlayed?: number;
     nickname: string;
     instansi: Instansi;
     elo: number;
@@ -548,12 +598,18 @@ export function DuelTiuApp() {
   const lastOppReactionSeqRef = useRef<number>(0);
   const liveOppAnswersRef = useRef<Record<string, RoomAnswerRecord>>({});
 
+  const authUserRef = useRef<User | null>(null);
+  const cleanupAllRealtimeRef = useRef<() => void>(() => {});
   const lobbyFetchedAtRef = useRef<number>(0);
   const lobbyInstansiRef = useRef<string>("");
   const leaderboardLoadedRef = useRef<boolean>(false);
   const leaderboardCursorRef = useRef<FirestoreCursor>(null);
   const indivLoadedRef = useRef<boolean>(false);
   const indivCursorRef = useRef<FirestoreCursor>(null);
+  const ghostStatsLoadedRef = useRef<boolean>(false);
+  const ghostCloudStatsRef = useRef<Record<string, GhostStatsEntry>>({});
+  const historyLoadedUidRef = useRef<string | null>(null);
+  const historyCursorRef = useRef<FirestoreCursor>(null);
 
   // State mirror refs (prevent stale closures inside timers, visibilitychange & snapshots)
   const stateRef = useRef<DuelState>(state);
@@ -567,7 +623,13 @@ export function DuelTiuApp() {
   const matchDiffRef = useRef<DuelDifficulty>("standard");
   const matchTopicRef = useRef<DuelTopicFilter>("campuran");
   const matchModeRef = useRef<MatchMode>("online");
-  const opponentRef = useRef<{ nickname: string; instansi: Instansi; elo: number } | null>(null);
+  const opponentRef = useRef<{
+    ghostId?: string;
+    gamesPlayed?: number;
+    nickname: string;
+    instansi: Instansi;
+    elo: number;
+  } | null>(null);
   const isRankedRef = useRef<boolean>(true);
   const phaseRef = useRef<ScreenPhase>("lobby");
   const prefsRef = useRef(state.prefs);
@@ -623,7 +685,7 @@ export function DuelTiuApp() {
     document.documentElement.classList.toggle("calm", state.prefs.fewerAnimations);
   }, [state.prefs.fewerAnimations]);
 
-  // Hydrate from localStorage + check ?ruang= invite link
+  // Hydrate from localStorage + preserve ?ruang= invite across redirect auth
   useEffect(() => {
     const loaded = readDuelState();
     setState(loaded);
@@ -637,32 +699,225 @@ export function DuelTiuApp() {
 
     try {
       const params = new URLSearchParams(window.location.search);
-      const rawRoom = params.get("ruang");
+      const rawRoom = params.get("ruang") || window.sessionStorage.getItem(PENDING_ROOM_SESSION_KEY);
       if (rawRoom) {
         const normalized = normalizeFriendRoomCode(rawRoom);
         if (normalized) {
+          window.sessionStorage.setItem(PENDING_ROOM_SESSION_KEY, normalized);
           setPendingRoomCode(normalized);
           setFriendCodeInput(normalized);
-          if (loaded.hasOnboarded) {
-            setShowFriendModal(true);
-          }
         }
       }
     } catch {
-      // Ignore URL parse issues
-    }
-
-    if (loaded.hasOnboarded) {
-      void registerGuestPlayerOnce({
-        guestId: loaded.guestId,
-        instansiCode: loaded.instansiCode,
-      });
+      // Ignore URL or sessionStorage parse issues
     }
   }, []);
 
+  // Mandatory Google Auth lifecycle (supports popup + redirect fallback for GitHub Pages)
+  useEffect(() => {
+    let active = true;
+    let redirectSettled = false;
+    let initialAuthSeen = false;
+    let latestUser: User | null = null;
+
+    const markReadyIfDone = () => {
+      if (!active) return;
+      if (redirectSettled && initialAuthSeen) {
+        setAuthUser(latestUser);
+        authUserRef.current = latestUser;
+        setAuthReady(true);
+      }
+    };
+
+    void resolvePendingRedirectAuth()
+      .then(({ user: redirectUser, errorMessage }) => {
+        if (!active) return;
+        if (errorMessage) {
+          setAuthError(errorMessage);
+        }
+        if (redirectUser) {
+          latestUser = redirectUser;
+          setAuthUser(redirectUser);
+          authUserRef.current = redirectUser;
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(formatGoogleAuthError(err));
+      })
+      .finally(() => {
+        redirectSettled = true;
+        markReadyIfDone();
+      });
+
+    const unsub = subscribeAuthState((user) => {
+      if (!active) return;
+      latestUser = user;
+      initialAuthSeen = true;
+      setAuthUser(user);
+      authUserRef.current = user;
+      if (!user) {
+        cleanupAllRealtimeRef.current();
+        lobbyFetchedAtRef.current = 0;
+        leaderboardLoadedRef.current = false;
+        leaderboardCursorRef.current = null;
+        indivLoadedRef.current = false;
+        indivCursorRef.current = null;
+        ghostStatsLoadedRef.current = false;
+        ghostCloudStatsRef.current = {};
+        historyLoadedUidRef.current = null;
+        historyCursorRef.current = null;
+        setIndivCloudEntries({});
+        setGhostCloudStats({});
+        setGhostHistoryCache({});
+        setSelectedPlayerProfileId(null);
+        setIndivSynced(false);
+        setGlobalSynced(false);
+        setHistoryHasMore(false);
+        setPhase("lobby");
+        phaseRef.current = "lobby";
+        setActiveTab("main");
+      } else {
+        setAuthError(null);
+      }
+      markReadyIfDone();
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Cloud profile hydration + automatic Guest progress migration on first Google Sign-In
+  useEffect(() => {
+    if (!hydrated || !authReady || !authUser) return;
+
+    let cancelled = false;
+    const uid = authUser.uid;
+    setProfileLoading(true);
+    historyLoadedUidRef.current = null;
+    historyCursorRef.current = null;
+    setHistoryHasMore(false);
+
+    const readLastUid = () => {
+      try {
+        return window.localStorage.getItem(LAST_ACCOUNT_UID_KEY);
+      } catch {
+        return null;
+      }
+    };
+    const writeLastUid = (nextUid: string) => {
+      try {
+        window.localStorage.setItem(LAST_ACCOUNT_UID_KEY, nextUid);
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    const hydrateProfile = async () => {
+      try {
+        const cloudProfile = await fetchPlayerProfileFromCloud(uid);
+        if (cancelled) return;
+
+        const lastUid = readLastUid();
+        const cur = stateRef.current;
+
+        if (cloudProfile) {
+          const switchedAccount = Boolean(lastUid && lastUid !== uid);
+          const merged: DuelState = {
+            ...cur,
+            ...cloudProfile,
+            hasOnboarded: true,
+            history: switchedAccount ? [] : cur.history,
+          };
+          setState(merged);
+          stateRef.current = merged;
+          setNicknameDraft(merged.nickname);
+          setOnboardingName(merged.nickname);
+          setOnboardingInstansi(merged.instansiCode);
+          writeLastUid(uid);
+          setGlobalSynced(true);
+
+          try {
+            const pending = window.sessionStorage.getItem(PENDING_ROOM_SESSION_KEY);
+            if (pending) setShowFriendModal(true);
+          } catch {
+            // Ignore
+          }
+        } else {
+          // Brand-new Google account in Firestore: migrate legacy local Guest progress automatically
+          const canMigrateLegacyGuest =
+            !lastUid && (cur.gamesPlayed > 0 || cur.hasOnboarded);
+
+          if (canMigrateLegacyGuest) {
+            const migrated: DuelState = {
+              ...cur,
+              hasOnboarded: true,
+            };
+            setState(migrated);
+            stateRef.current = migrated;
+            setNicknameDraft(migrated.nickname);
+            setOnboardingName(migrated.nickname);
+            setOnboardingInstansi(migrated.instansiCode);
+            writeLastUid(uid);
+            void syncPlayerProfileToCloud(migrated, migrated.history).then(() => {
+              if (!cancelled) {
+                indivLoadedRef.current = false;
+                setGlobalSynced(true);
+              }
+            });
+
+            try {
+              const pending = window.sessionStorage.getItem(PENDING_ROOM_SESSION_KEY);
+              if (pending) setShowFriendModal(true);
+            } catch {
+              // Ignore
+            }
+          } else {
+            const freshBase = createDefaultDuelState();
+            const suggestedName =
+              authUser.displayName?.trim().replace(/\s+/g, " ").slice(0, 24) ||
+              generateRandomUsername();
+            const freshState: DuelState = {
+              ...freshBase,
+              nickname: suggestedName,
+              hasOnboarded: false,
+              prefs: cur.prefs,
+              instansiRatings: cur.instansiRatings,
+            };
+            setState(freshState);
+            stateRef.current = freshState;
+            setNicknameDraft(suggestedName);
+            setOnboardingName(suggestedName);
+            setOnboardingInstansi(freshState.instansiCode);
+            writeLastUid(uid);
+            setGlobalSynced(true);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setGlobalSynced(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setProfileLoading(false);
+        }
+      }
+    };
+
+    void hydrateProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, authReady, authUser]);
+
   // On-Demand Top-5 Lobby Leaderboard fetch (5-6 docs max, 60s cache)
   useEffect(() => {
-    if (!hydrated || phase !== "lobby" || activeTab !== "main") return;
+    if (!hydrated || !authReady || !authUser || !state.hasOnboarded || phase !== "lobby" || activeTab !== "main") {
+      return;
+    }
     const now = Date.now();
     const isFresh =
       now - lobbyFetchedAtRef.current < 60_000 &&
@@ -693,11 +948,46 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, phase, activeTab, state.instansiCode]);
+  }, [hydrated, authReady, authUser, state.hasOnboarded, phase, activeTab, state.instansiCode]);
+
+  // Refresh combined active player count every 5s (Firestore real-player query remains 60s-cached for quota efficiency)
+  useEffect(() => {
+    if (!hydrated || !authReady || !authUser || !state.hasOnboarded || phase !== "lobby") {
+      return;
+    }
+
+    let cancelled = false;
+    const refreshOnlineCount = () => {
+      const now = Date.now();
+      setOnlineTickMs(now);
+      if (now - onlineFetchedAtRef.current < 60_000) return;
+      onlineFetchedAtRef.current = now;
+      void fetchActiveRealPlayerCount().then((count) => {
+        if (!cancelled) setActiveRealCount(count);
+      });
+    };
+
+    refreshOnlineCount();
+    const intervalId = window.setInterval(refreshOnlineCount, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [hydrated, authReady, authUser, state.hasOnboarded, phase]);
 
   // Paginated Peringkat Tab fetch (10 docs per page)
   useEffect(() => {
-    if (!hydrated || phase !== "lobby" || activeTab !== "peringkat" || rankMode !== "instansi") return;
+    if (
+      !hydrated ||
+      !authReady ||
+      !authUser ||
+      !state.hasOnboarded ||
+      phase !== "lobby" ||
+      activeTab !== "peringkat" ||
+      rankMode !== "instansi"
+    ) {
+      return;
+    }
     if (leaderboardLoadedRef.current) return;
 
     let cancelled = false;
@@ -730,11 +1020,11 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, phase, activeTab, rankMode]);
+  }, [hydrated, authReady, authUser, state.hasOnboarded, phase, activeTab, rankMode]);
 
-  // On-demand Peringkat Individu fetch (best-effort cloud + seeded fallback)
+  // On-demand Peringkat Individu fetch (auth-bound cloud + seeded fallback)
   useEffect(() => {
-    if (!hydrated || phase !== "lobby") return;
+    if (!hydrated || !authReady || !authUser || !state.hasOnboarded || phase !== "lobby") return;
     const needIndiv =
       (activeTab === "peringkat" && rankMode === "individu") ||
       (activeTab === "main" && sidebarRankMode === "individu");
@@ -762,7 +1052,97 @@ export function DuelTiuApp() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, phase, activeTab, rankMode, sidebarRankMode]);
+  }, [hydrated, authReady, authUser, state.hasOnboarded, phase, activeTab, rankMode, sidebarRankMode]);
+
+  // One-time auth-gated fetch of evolving Ghost Player cloud stats (1 bounded query, <= 47 docs)
+  useEffect(() => {
+    if (!hydrated || !authReady || !authUser || !state.hasOnboarded) return;
+    if (ghostStatsLoadedRef.current) return;
+
+    let cancelled = false;
+    void fetchGhostStatsAll().then((stats) => {
+      if (cancelled) return;
+      ghostStatsLoadedRef.current = true;
+      if (Object.keys(stats).length > 0) {
+        ghostCloudStatsRef.current = { ...ghostCloudStatsRef.current, ...stats };
+        setGhostCloudStats((prev) => ({ ...prev, ...stats }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, authReady, authUser, state.hasOnboarded]);
+
+  // Lazy fetch of live cloud match history when inspecting a Ghost Player profile modal
+  useEffect(() => {
+    if (!selectedPlayerProfileId || !isGhostPlayerId(selectedPlayerProfileId) || !authUser) {
+      setGhostHistoryLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const ghostId = selectedPlayerProfileId;
+    setGhostHistoryLoading(true);
+    void fetchGhostHistoryCloud(ghostId)
+      .then((items) => {
+        if (cancelled) return;
+        setGhostHistoryCache((prev) => ({ ...prev, [ghostId]: items }));
+      })
+      .finally(() => {
+        if (!cancelled) setGhostHistoryLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPlayerProfileId, authUser]);
+
+  // Lazy-loaded paginated match history fetch when opening Statistik tab (10 docs/page)
+  useEffect(() => {
+    if (
+      !hydrated ||
+      !authReady ||
+      !authUser ||
+      !state.hasOnboarded ||
+      phase !== "lobby" ||
+      activeTab !== "statistik"
+    ) {
+      return;
+    }
+    if (historyLoadedUidRef.current === authUser.uid) return;
+
+    let cancelled = false;
+    setHistoryLoading(true);
+    void fetchPlayerHistoryPage({ uid: authUser.uid, cursor: null, pageSize: 10 })
+      .then(({ items, nextCursor, hasMore }) => {
+        if (cancelled) return;
+        historyLoadedUidRef.current = authUser.uid;
+        historyCursorRef.current = nextCursor;
+        setHistoryHasMore(hasMore);
+        if (items.length > 0) {
+          setState((prev) => {
+            const byId = new Map<string, MatchHistoryItem>();
+            for (const m of prev.history) byId.set(m.id, m);
+            for (const m of items) byId.set(m.id, m);
+            const merged = Array.from(byId.values())
+              .sort((a, b) => b.timestamp - a.timestamp)
+              .slice(0, 60);
+            return { ...prev, history: merged };
+          });
+        }
+      })
+      .catch(() => {
+        // Keep local history visible if offline
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, authReady, authUser, state.hasOnboarded, phase, activeTab]);
 
   // Persist to localStorage
   useEffect(() => {
@@ -862,6 +1242,64 @@ export function DuelTiuApp() {
     setActiveRoomCode(null);
   }, [clearRoundTimers, clearSearchTimers, cleanupQueueOnly]);
 
+  useEffect(() => {
+    cleanupAllRealtimeRef.current = cleanupAllRealtime;
+  }, [cleanupAllRealtime]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(formatGoogleAuthError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy]);
+
+  const handleSignOut = useCallback(async () => {
+    setShowInstansiModal(false);
+    setEditingNickname(false);
+    cleanupAllRealtime();
+    try {
+      await signOutAccount();
+    } catch (err) {
+      setAuthError(formatGoogleAuthError(err));
+    }
+  }, [cleanupAllRealtime]);
+
+  const handleLoadMoreHistory = useCallback(async () => {
+    const uid = authUserRef.current?.uid;
+    if (!uid || !historyCursorRef.current || historyLoading) return;
+    setHistoryLoading(true);
+    try {
+      const { items, nextCursor, hasMore } = await fetchPlayerHistoryPage({
+        uid,
+        cursor: historyCursorRef.current,
+        pageSize: 10,
+      });
+      historyCursorRef.current = nextCursor;
+      setHistoryHasMore(hasMore);
+      if (items.length > 0) {
+        setState((prev) => {
+          const byId = new Map<string, MatchHistoryItem>();
+          for (const m of prev.history) byId.set(m.id, m);
+          for (const m of items) byId.set(m.id, m);
+          const merged = Array.from(byId.values())
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .slice(0, 100);
+          return { ...prev, history: merged };
+        });
+      }
+    } catch {
+      // Keep existing loaded history
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [historyLoading]);
+
   const handleRefreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     try {
@@ -921,10 +1359,13 @@ export function DuelTiuApp() {
   const handleRefreshIndividualLeaderboard = useCallback(async () => {
     setIndivLoading(true);
     try {
-      const { entries, nextCursor, hasMore, synced } = await fetchIndividualLeaderboardPage({
-        cursor: null,
-        pageSize: 20,
-      });
+      const [{ entries, nextCursor, hasMore, synced }, ghostStats] = await Promise.all([
+        fetchIndividualLeaderboardPage({
+          cursor: null,
+          pageSize: 20,
+        }),
+        fetchGhostStatsAll(),
+      ]);
       indivLoadedRef.current = true;
       indivCursorRef.current = nextCursor;
       setIndivHasMore(hasMore);
@@ -933,6 +1374,11 @@ export function DuelTiuApp() {
         const map: Record<string, IndividualRankEntry> = {};
         for (const e of entries) map[e.playerId] = e;
         setIndivCloudEntries(map);
+      }
+      ghostStatsLoadedRef.current = true;
+      if (Object.keys(ghostStats).length > 0) {
+        ghostCloudStatsRef.current = ghostStats;
+        setGhostCloudStats(ghostStats);
       }
     } finally {
       setIndivLoading(false);
@@ -1158,6 +1604,122 @@ export function DuelTiuApp() {
         ? curState.playedTopics
         : [...curState.playedTopics, top];
 
+      // Compute symmetrical ghost player evolution if this duel was against one of the 47 ghost players
+      let ghostUpdate: GhostMatchOutcomeUpdate | null = null;
+      let ghostInstansiDelta = -Math.round(instansiDelta * 0.6);
+      if (mode === "bot" && opp.ghostId && isGhostPlayerId(opp.ghostId)) {
+        const curGhost =
+          ghostCloudStatsRef.current[opp.ghostId] ?? getGhostBaselineStats(opp.ghostId);
+        const ghostOutcome: "win" | "draw" | "loss" =
+          outcome === "win" ? "loss" : outcome === "loss" ? "win" : "draw";
+        let ghostEloDelta = 0;
+        if (ranked) {
+          const ghostInstElo =
+            curState.instansiRatings[opp.instansi.code]?.elo ?? opp.instansi.baseElo;
+          const myInstElo =
+            curState.instansiRatings[curState.instansiCode]?.elo ??
+            getInstansi(curState.instansiCode).baseElo;
+          const ghostCalc = calculateDuelElo({
+            playerElo: opp.elo,
+            opponentElo: curState.elo,
+            playerGamesPlayed: opp.gamesPlayed ?? curGhost?.gamesPlayed ?? 10,
+            playerInstansiElo: ghostInstElo,
+            opponentInstansiElo: myInstElo,
+            outcome: ghostOutcome,
+            difficulty: diff,
+          });
+          ghostEloDelta = ghostCalc.playerDelta;
+          ghostInstansiDelta = isSameInstansi ? 0 : ghostCalc.instansiDelta;
+        } else {
+          ghostInstansiDelta = 0;
+        }
+
+        ghostUpdate = {
+          ghostId: opp.ghostId,
+          matchId: `${historyItem.id}_g`,
+          timestamp: historyItem.timestamp,
+          difficulty: diff,
+          topic: top,
+          isRanked: ranked,
+          forfeited,
+          opponentName: curState.nickname,
+          opponentInstansi: curState.instansiCode,
+          opponentElo: curState.elo,
+          ghostScore: oppScore,
+          opponentScore: playerScore,
+          totalQuestions: finalRecords.length,
+          ghostPoints: oppPoints,
+          opponentPoints: playerPoints,
+          ghostTimeMs: oppTimeMs,
+          opponentTimeMs: playerTimeMs,
+          outcome: ghostOutcome,
+          eloDelta: ghostEloDelta,
+          instansiDelta: ghostInstansiDelta,
+        };
+
+        if (curGhost) {
+          const nextGhostStreak =
+            ghostOutcome === "win"
+              ? curGhost.currentStreak + 1
+              : ghostOutcome === "loss"
+              ? 0
+              : curGhost.currentStreak;
+          const updatedGhost: GhostStatsEntry = {
+            ...curGhost,
+            elo: ranked ? Math.max(100, Math.min(4000, curGhost.elo + ghostEloDelta)) : curGhost.elo,
+            gamesPlayed: curGhost.gamesPlayed + 1,
+            wins: curGhost.wins + (ghostOutcome === "win" ? 1 : 0),
+            draws: curGhost.draws + (ghostOutcome === "draw" ? 1 : 0),
+            losses: curGhost.losses + (ghostOutcome === "loss" ? 1 : 0),
+            correctAnswers: curGhost.correctAnswers + oppScore,
+            totalQuestions: curGhost.totalQuestions + finalRecords.length,
+            currentStreak: nextGhostStreak,
+            bestStreak: Math.max(curGhost.bestStreak, nextGhostStreak),
+          };
+          ghostCloudStatsRef.current = {
+            ...ghostCloudStatsRef.current,
+            [opp.ghostId]: updatedGhost,
+          };
+          setGhostCloudStats((prev) => ({
+            ...prev,
+            [opp.ghostId!]: updatedGhost,
+          }));
+
+          const ghostHistoryEntry: MatchHistoryItem = {
+            id: ghostUpdate.matchId,
+            timestamp: ghostUpdate.timestamp,
+            difficulty: diff,
+            topic: top,
+            isRanked: ranked,
+            forfeited,
+            matchMode: "online",
+            playerInstansi: curGhost.instansiCode,
+            opponentName: curState.nickname,
+            opponentInstansi: curState.instansiCode,
+            opponentElo: curState.elo,
+            playerScore: oppScore,
+            opponentScore: playerScore,
+            playerPoints: oppPoints,
+            opponentPoints: playerPoints,
+            playerTimeMs: oppTimeMs,
+            opponentTimeMs: playerTimeMs,
+            outcome: ghostOutcome,
+            eloDelta: ghostEloDelta,
+            instansiDelta: ghostInstansiDelta,
+          };
+          setGhostHistoryCache((prev) => {
+            const existing = prev[opp.ghostId!] ?? [];
+            return {
+              ...prev,
+              [opp.ghostId!]: [
+                ghostHistoryEntry,
+                ...existing.filter((h) => h.id !== ghostHistoryEntry.id),
+              ].slice(0, 15),
+            };
+          });
+        }
+      }
+
       const nextRatings = { ...curState.instansiRatings };
       if (ranked && !isSameInstansi) {
         const myBase = getInstansi(curState.instansiCode);
@@ -1183,7 +1745,7 @@ export function DuelTiuApp() {
             totalQuestions: 0,
           };
           nextRatings[oppBase.code] = {
-            elo: Math.max(1000, oppCur.elo - Math.round(instansiDelta * 0.6)),
+            elo: Math.max(1000, oppCur.elo + ghostInstansiDelta),
             matches: oppCur.matches + 1,
             correctAnswers: oppCur.correctAnswers + oppScore,
             totalQuestions: oppCur.totalQuestions + finalRecords.length,
@@ -1241,48 +1803,38 @@ export function DuelTiuApp() {
       setState(nextState);
       stateRef.current = nextState;
 
-      // Best-effort sync of individual player leaderboard after every Ranked match (incl. internal duel)
-      if (ranked) {
-        void syncPlayerLeaderboardProfile({
-          playerId: nextState.guestId,
-          nickname: nextState.nickname,
-          instansiCode: nextState.instansiCode,
-          elo: nextState.elo,
-          gamesPlayed: nextState.gamesPlayed,
-          wins: nextState.wins,
-          correctAnswers: nextState.totalCorrect,
-          totalQuestions: nextState.totalQuestions,
-          bestStreak: nextState.bestStreak,
-        }).then((ok) => {
-          if (ok) indivLoadedRef.current = false;
-        });
-      }
-
-      // Single atomic Firestore transaction updating instansi_stats after a Ranked cross-instansi match
+      // Single atomic Firestore transaction: profile + history + player_leaderboard + ghost_stats/history + instansi_stats
+      const instansiUpdates: InstansiMatchDelta[] = [];
       if (ranked && !isSameInstansi) {
-        const instansiUpdates: InstansiMatchDelta[] = [
-          {
-            instansiCode: curState.instansiCode,
-            eloDelta: instansiDelta,
-            isWin: outcome === "win",
-            correctAnswers: playerScore,
-            totalQuestions: finalRecords.length,
-          },
-        ];
+        instansiUpdates.push({
+          instansiCode: curState.instansiCode,
+          eloDelta: instansiDelta,
+          isWin: outcome === "win",
+          correctAnswers: playerScore,
+          totalQuestions: finalRecords.length,
+        });
         if (mode === "bot") {
           instansiUpdates.push({
             instansiCode: opp.instansi.code,
-            eloDelta: -Math.round(instansiDelta * 0.6),
+            eloDelta: ghostInstansiDelta,
             isWin: outcome === "loss",
             correctAnswers: oppScore,
             totalQuestions: finalRecords.length,
           });
         }
-        void commitMatchCompletion({ instansiUpdates }).then(() => {
+      }
+      void commitMatchCompletion({
+        state: nextState,
+        historyItem,
+        instansiUpdates,
+        ghostUpdate,
+      }).then(() => {
+        indivLoadedRef.current = false;
+        if (instansiUpdates.length > 0) {
           lobbyFetchedAtRef.current = 0;
           leaderboardLoadedRef.current = false;
-        });
-      }
+        }
+      });
     },
     [clearRoundTimers, clearSearchTimers]
   );
@@ -1619,7 +2171,8 @@ export function DuelTiuApp() {
         showFriendModal ||
         showAllTopicsModal ||
         showHowToModal ||
-        showQuitModal
+        showQuitModal ||
+        selectedPlayerProfileId !== null
       ) {
         return;
       }
@@ -1655,6 +2208,7 @@ export function DuelTiuApp() {
     showAllTopicsModal,
     showHowToModal,
     showQuitModal,
+    selectedPlayerProfileId,
   ]);
 
   // Forward ref so rematch transitions can invoke enterLiveRoom cleanly
@@ -1790,7 +2344,7 @@ export function DuelTiuApp() {
         !finalizedMatchRef.current &&
         (phaseRef.current === "playing" || phaseRef.current === "matching")
       ) {
-        const myId = stateRef.current.guestId;
+        const myId = authUserRef.current?.uid ?? stateRef.current.guestId;
         if (room.forfeitedBy && room.forfeitedBy !== myId) {
           finalizeMatch(recordsRef.current, false, true);
         }
@@ -1843,7 +2397,7 @@ export function DuelTiuApp() {
     enterLiveRoomRef.current = enterLiveRoom;
   }, [enterLiveRoom]);
 
-  // Launch realistic Elo-matched bot fallback seamlessly after online search window
+  // Launch realistic Elo-matched opponent from the active 20–45 Ghost Player pool
   const launchBotFallbackMatch = useCallback(
     (diff: DuelDifficulty, top: DuelTopicFilter, overrideOwnInstansi?: boolean) => {
       cleanupAllRealtime();
@@ -1853,13 +2407,26 @@ export function DuelTiuApp() {
       const isOwn =
         overrideOwnInstansi !== undefined ? overrideOwnInstansi : challengeOwnInstansiRef.current;
       const targetCode = isOwn ? cur.instansiCode : null;
-      const rival = createSimulatedOpponent(cur.instansiCode, cur.elo, targetCode);
+      const rival = pickActiveGhostOpponent({
+        playerInstansiCode: cur.instansiCode,
+        playerElo: cur.elo,
+        targetInstansiCode: targetCode,
+        liveGhostStats: ghostCloudStatsRef.current,
+      });
       const qList = generateDuelQuestions(top, diff, MATCH_LENGTH);
       const plan = planOpponentAnswers({
         opponentElo: rival.elo,
         difficulty: diff,
         questions: qList,
       });
+
+      const oppSnapshot = {
+        ghostId: rival.ghostId,
+        gamesPlayed: rival.gamesPlayed,
+        nickname: rival.nickname,
+        instansi: rival.instansi,
+        elo: rival.elo,
+      };
 
       setIsRankedMatch(true);
       isRankedRef.current = true;
@@ -1869,8 +2436,8 @@ export function DuelTiuApp() {
       matchDiffRef.current = diff;
       setMatchTopic(top);
       matchTopicRef.current = top;
-      setOpponent({ nickname: rival.nickname, instansi: rival.instansi, elo: rival.elo });
-      opponentRef.current = { nickname: rival.nickname, instansi: rival.instansi, elo: rival.elo };
+      setOpponent(oppSnapshot);
+      opponentRef.current = oppSnapshot;
       setQuestions(qList);
       questionsRef.current = qList;
       setOppPlan(plan);
@@ -1899,7 +2466,7 @@ export function DuelTiuApp() {
     [cleanupAllRealtime]
   );
 
-  // Start Staged Online Ranked Matchmaking (with automatic Bot fallback at 8s)
+  // Start Staged Online Ranked Matchmaking (with progressive 3–8s probabilistic active-ghost fallback)
   const startRankedMatch = useCallback(
     (
       overrideDiff?: DuelDifficulty,
@@ -1935,11 +2502,16 @@ export function DuelTiuApp() {
       phaseRef.current = "searching";
 
       const me = {
-        playerId: cur.guestId,
+        playerId: authUserRef.current?.uid ?? cur.guestId,
         nickname: cur.nickname,
         instansiCode: cur.instansiCode,
         elo: cur.elo,
       };
+
+      const activeGhostCount = getActiveGhostIds().size;
+      const fallbackDelayMs = rollProgressiveGhostFallbackDelayMs(activeGhostCount);
+      const stage2DelayMs =
+        fallbackDelayMs > 3600 ? Math.min(4000, fallbackDelayMs - 1200) : null;
 
       void startRankedQueueSearch({
         player: me,
@@ -1958,27 +2530,29 @@ export function DuelTiuApp() {
             return;
           }
 
-          // Mode duel internal (instansi sendiri): jangan buka tiket publik, scan ulang di 4s lalu fallback bot di 8s
+          // Mode duel internal (instansi sendiri): scan ulang Elo melebar lalu fallback ghost di 3–8s
           if (targetCode) {
-            searchStage2Ref.current = window.setTimeout(() => {
-              if (phaseRef.current !== "searching") return;
-              setSearchStage(2);
-              void rescanRankedQueueWide({
-                player: me,
-                difficulty: diff,
-                topic: top,
-                targetInstansiCode: targetCode,
-              }).then((found) => {
-                if (found && phaseRef.current === "searching") {
-                  enterLiveRoom(found.roomId, found.role);
-                }
-              });
-            }, 4000);
+            if (stage2DelayMs !== null) {
+              searchStage2Ref.current = window.setTimeout(() => {
+                if (phaseRef.current !== "searching") return;
+                setSearchStage(2);
+                void rescanRankedQueueWide({
+                  player: me,
+                  difficulty: diff,
+                  topic: top,
+                  targetInstansiCode: targetCode,
+                }).then((found) => {
+                  if (found && phaseRef.current === "searching") {
+                    enterLiveRoom(found.roomId, found.role);
+                  }
+                });
+              }, stage2DelayMs);
+            }
 
             searchFallbackRef.current = window.setTimeout(() => {
               if (phaseRef.current !== "searching") return;
               launchBotFallbackMatch(diff, top, true);
-            }, 8000);
+            }, fallbackDelayMs);
             return;
           }
 
@@ -1990,33 +2564,35 @@ export function DuelTiuApp() {
             enterLiveRoom(roomId, "host");
           });
 
-          // Stage 2 (4.0s): Widen Elo tolerance to ±350 and re-scan queue
-          searchStage2Ref.current = window.setTimeout(() => {
-            if (phaseRef.current !== "searching") return;
-            setSearchStage(2);
-            const tid = activeTicketIdRef.current;
-            if (!tid) return;
-            void rescanRankedQueueWide({
-              player: me,
-              difficulty: diff,
-              topic: top,
-              myTicketId: tid,
-            }).then((found) => {
-              if (found && phaseRef.current === "searching") {
-                activeTicketIdRef.current = null;
-                enterLiveRoom(found.roomId, found.role);
-              }
-            });
-          }, 4000);
+          // Stage 2: Widen Elo tolerance to ±350 and re-scan human queue before fallback
+          if (stage2DelayMs !== null) {
+            searchStage2Ref.current = window.setTimeout(() => {
+              if (phaseRef.current !== "searching") return;
+              setSearchStage(2);
+              const tid = activeTicketIdRef.current;
+              if (!tid) return;
+              void rescanRankedQueueWide({
+                player: me,
+                difficulty: diff,
+                topic: top,
+                myTicketId: tid,
+              }).then((found) => {
+                if (found && phaseRef.current === "searching") {
+                  activeTicketIdRef.current = null;
+                  enterLiveRoom(found.roomId, found.role);
+                }
+              });
+            }, stage2DelayMs);
+          }
 
-          // Stage 3 (8.0s): Automatic seamless Bot fallback so player stays on chosen topic
+          // Stage 3 (progressive 3s..7s probability, 100% guaranteed at 8s): Seamless active ghost match
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
             launchBotFallbackMatch(diff, top, false);
-          }, 8000);
+          }, fallbackDelayMs);
         })
         .catch(() => {
-          // Graceful offline degradation to bot match
+          // Graceful offline degradation to active ghost match
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
             launchBotFallbackMatch(diff, top, isOwn);
@@ -2046,7 +2622,7 @@ export function DuelTiuApp() {
     try {
       const { roomId, roomCode } = await createLiveFriendRoom({
         host: {
-          playerId: cur.guestId,
+          playerId: authUserRef.current?.uid ?? cur.guestId,
           nickname: cur.nickname,
           instansiCode: cur.instansiCode,
           elo: cur.elo,
@@ -2057,6 +2633,11 @@ export function DuelTiuApp() {
 
       setShowFriendModal(false);
       setPendingRoomCode(null);
+      try {
+        window.sessionStorage.removeItem(PENDING_ROOM_SESSION_KEY);
+      } catch {
+        // Ignore
+      }
       setIsRankedMatch(false);
       isRankedRef.current = false;
       setMatchMode("friend");
@@ -2092,7 +2673,7 @@ export function DuelTiuApp() {
         const res = await joinLiveFriendRoom({
           rawCodeOrUrl,
           guest: {
-            playerId: cur.guestId,
+            playerId: authUserRef.current?.uid ?? cur.guestId,
             nickname: cur.nickname,
             instansiCode: cur.instansiCode,
             elo: cur.elo,
@@ -2107,6 +2688,11 @@ export function DuelTiuApp() {
         // Clean ?ruang= from URL cleanly without page reload
         if (window.location.search.includes("ruang=")) {
           window.history.replaceState({}, "", window.location.pathname);
+        }
+        try {
+          window.sessionStorage.removeItem(PENDING_ROOM_SESSION_KEY);
+        } catch {
+          // Ignore
         }
 
         setShowFriendModal(false);
@@ -2218,7 +2804,10 @@ export function DuelTiuApp() {
       return;
     }
     if (activeRoomIdRef.current) {
-      void forfeitLiveRoom(activeRoomIdRef.current, stateRef.current.guestId);
+      void forfeitLiveRoom(
+        activeRoomIdRef.current,
+        authUserRef.current?.uid ?? stateRef.current.guestId
+      );
     }
     if (phase === "playing" && isRankedMatch) {
       finalizeMatch(recordsRef.current, true, false);
@@ -2232,20 +2821,13 @@ export function DuelTiuApp() {
 
   const handleSaveNickname = () => {
     const clean = nicknameDraft.trim().slice(0, 24) || "Pejuang SKD";
-    const cur = stateRef.current;
-    setState((prev) => ({ ...prev, nickname: clean }));
+    const nextState: DuelState = { ...stateRef.current, nickname: clean };
+    setState(nextState);
+    stateRef.current = nextState;
     setNicknameDraft(clean);
     setEditingNickname(false);
-    void syncPlayerLeaderboardProfile({
-      playerId: cur.guestId,
-      nickname: clean,
-      instansiCode: cur.instansiCode,
-      elo: cur.elo,
-      gamesPlayed: cur.gamesPlayed,
-      wins: cur.wins,
-      correctAnswers: cur.totalCorrect,
-      totalQuestions: cur.totalQuestions,
-      bestStreak: cur.bestStreak,
+    void updatePlayerIdentityFields(nextState, { nickname: clean }).then(() => {
+      indivLoadedRef.current = false;
     });
   };
 
@@ -2275,17 +2857,22 @@ export function DuelTiuApp() {
     [rankedInstansi, state.instansiCode]
   );
 
+  const activePlayerId = authUser?.uid ?? state.guestId;
+
   const rankedIndividuals = useMemo(() => {
     const byId = new Map<string, IndividualRankEntry>();
-    for (const s of SEEDED_INDIVIDUAL_LEADERBOARD) {
+    for (const s of getGhostLeaderboardBaseline()) {
       byId.set(s.playerId, s);
+    }
+    for (const g of Object.values(ghostCloudStats)) {
+      byId.set(g.playerId, g);
     }
     for (const c of Object.values(indivCloudEntries)) {
       byId.set(c.playerId, c);
     }
-    // Always reflect the player's latest local profile & stats
-    byId.set(state.guestId, {
-      playerId: state.guestId,
+    // Always reflect the signed-in player's latest profile & stats
+    byId.set(activePlayerId, {
+      playerId: activePlayerId,
       nickname: state.nickname,
       instansiCode: state.instansiCode,
       elo: state.elo,
@@ -2314,14 +2901,15 @@ export function DuelTiuApp() {
           acc,
           winRatePct,
           tier,
-          isSelf: entry.playerId === state.guestId,
+          isSelf: entry.playerId === activePlayerId,
         };
       })
       .sort((a, b) => b.elo - a.elo || b.wins - a.wins || b.acc - a.acc || a.nickname.localeCompare(b.nickname))
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
   }, [
+    ghostCloudStats,
     indivCloudEntries,
-    state.guestId,
+    activePlayerId,
     state.nickname,
     state.instansiCode,
     state.elo,
@@ -2336,6 +2924,30 @@ export function DuelTiuApp() {
     () => rankedIndividuals.find((r) => r.isSelf) ?? rankedIndividuals[0],
     [rankedIndividuals]
   );
+
+  const selectedPlayerProfile = useMemo(
+    () =>
+      selectedPlayerProfileId
+        ? rankedIndividuals.find((r) => r.playerId === selectedPlayerProfileId) ?? null
+        : null,
+    [rankedIndividuals, selectedPlayerProfileId]
+  );
+
+  const selectedProfileHistory = useMemo<MatchHistoryItem[] | null>(() => {
+    if (!selectedPlayerProfile) return null;
+    if (selectedPlayerProfile.isSelf) {
+      return state.history;
+    }
+    if (isGhostPlayerId(selectedPlayerProfile.playerId)) {
+      const seedItems = getGhostSeedHistoryItems(selectedPlayerProfile.playerId);
+      const cloudItems = ghostHistoryCache[selectedPlayerProfile.playerId] ?? [];
+      const mergedMap = new Map<string, MatchHistoryItem>();
+      for (const item of seedItems) mergedMap.set(item.id, item);
+      for (const item of cloudItems) mergedMap.set(item.id, item);
+      return Array.from(mergedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+    }
+    return null;
+  }, [selectedPlayerProfile, state.history, ghostHistoryCache]);
 
   const filteredIndividuals = useMemo(() => {
     const q = indivSearch.trim().toLowerCase();
@@ -2468,34 +3080,124 @@ export function DuelTiuApp() {
   const handleCompleteOnboarding = (e?: React.FormEvent) => {
     e?.preventDefault();
     const finalName = onboardingName.trim().slice(0, 24) || generateRandomUsername();
-    setState((prev) => ({
-      ...prev,
+    const nextState: DuelState = {
+      ...stateRef.current,
       hasOnboarded: true,
       nickname: finalName,
       instansiCode: onboardingInstansi,
-    }));
+    };
+    setState(nextState);
+    stateRef.current = nextState;
     setNicknameDraft(finalName);
-    void registerGuestPlayerOnce({
-      guestId: stateRef.current.guestId,
-      instansiCode: onboardingInstansi,
-    });
-    void syncPlayerLeaderboardProfile({
-      playerId: stateRef.current.guestId,
-      nickname: finalName,
-      instansiCode: onboardingInstansi,
-      elo: stateRef.current.elo,
-      gamesPlayed: stateRef.current.gamesPlayed,
-      wins: stateRef.current.wins,
-      correctAnswers: stateRef.current.totalCorrect,
-      totalQuestions: stateRef.current.totalQuestions,
-      bestStreak: stateRef.current.bestStreak,
+    if (authUserRef.current?.uid) {
+      try {
+        window.localStorage.setItem(LAST_ACCOUNT_UID_KEY, authUserRef.current.uid);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    void syncPlayerProfileToCloud(nextState, nextState.history).then(() => {
+      indivLoadedRef.current = false;
     });
     if (pendingRoomCode) {
       setShowFriendModal(true);
     }
   };
 
-  if (hydrated && !state.hasOnboarded) {
+  // Initial loading gate (auth state + cloud profile hydration)
+  if (!hydrated || !authReady || (authUser && profileLoading)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 text-[#fffdf8]">
+        <div className="flex flex-col items-center text-center animate-fade-up">
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#d6ff43] text-[#09112b] shadow-lg">
+            <Swords className="h-7 w-7" />
+          </span>
+          <div className="mt-5 flex items-center gap-2.5 text-sm font-bold text-[#dce5ff]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#d6ff43]" />
+            <span>
+              {authUser && profileLoading
+                ? "Menyinkronkan profil & rating..."
+                : "Memuat Duel TIU..."}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory Google Login Gate before onboarding & lobby
+  if (!authUser) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 text-[#fffdf8]">
+        <div className="w-full max-w-sm rounded-3xl border border-[#243980] bg-[#101b42]/95 p-7 sm:p-8 shadow-[0_28px_70px_rgba(4,9,26,0.68)] animate-fade-up">
+          <div className="flex flex-col items-center text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#d6ff43] text-[#09112b] shadow-md">
+              <Swords className="h-7 w-7" />
+            </span>
+            <h1 className="mt-4 text-2xl font-black tracking-tight text-[#fffdf8]">
+              Duel TIU
+            </h1>
+          </div>
+
+          {pendingRoomCode && (
+            <p className="mt-4 text-center text-xs font-semibold text-[#dce5ff]/85">
+              Ruang <span className="text-[#d6ff43] font-bold">{pendingRoomCode}</span> siap bergabung
+            </p>
+          )}
+
+          {authError && (
+            <div
+              role="alert"
+              className="mt-5 flex items-start gap-2 rounded-xl border border-[#e43d2f]/60 bg-[#e43d2f]/15 px-3.5 py-2.5 text-xs leading-relaxed text-[#ffb4ad]"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff8b80]" />
+              <span>{authError}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => {
+              void handleGoogleSignIn();
+            }}
+            className="btn-3d-lime mt-7 flex h-13 w-full items-center justify-center gap-3 rounded-2xl bg-[#d6ff43] px-5 text-base font-extrabold text-[#09112b] whitespace-nowrap transition-opacity disabled:opacity-65 cursor-pointer"
+          >
+            {authBusy ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span>Menghubungkan...</span>
+              </>
+            ) : (
+              <>
+                <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#09112b"
+                    d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.51Z"
+                  />
+                  <path
+                    fill="#09112b"
+                    d="M12 22c2.76 0 5.08-.91 6.77-2.47l-3.3-2.56c-.91.61-2.08.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H2.85v2.64A10.22 10.22 0 0 0 12 22Z"
+                  />
+                  <path
+                    fill="#09112b"
+                    d="M6.26 13.73A6.14 6.14 0 0 1 5.94 12c0-.6.11-1.18.32-1.73V7.63H2.85A10.22 10.22 0 0 0 1.78 12c0 1.65.4 3.21 1.07 4.37l3.41-2.64Z"
+                  />
+                  <path
+                    fill="#09112b"
+                    d="M12 6.05c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.07 2.99 14.76 2 12 2a10.22 10.22 0 0 0-9.15 5.63l3.41 2.64c.81-2.42 3.07-4.22 5.74-4.22Z"
+                  />
+                </svg>
+                <span>Masuk dengan Google</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state.hasOnboarded) {
     const chosenInst = getInstansi(onboardingInstansi);
     return (
       <div className="min-h-screen flex items-center justify-center p-4 text-[#fffdf8]">
@@ -2503,16 +3205,33 @@ export function DuelTiuApp() {
           onSubmit={handleCompleteOnboarding}
           className="w-full max-w-xl rounded-3xl border border-[#243980] bg-[#101b42]/95 p-6 sm:p-8 shadow-[0_28px_70px_rgba(4,9,26,0.65)] animate-fade-up"
         >
+          {/* Connected Google account row */}
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#243980]/60 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-[#dce5ff]/80">
+              <LogIn className="h-3.5 w-3.5 shrink-0 text-[#d6ff43]" />
+              <span className="truncate">{authUser.email ?? authUser.displayName ?? "Akun Google"}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void handleSignOut();
+              }}
+              className="shrink-0 font-bold text-[#dce5ff]/75 hover:text-[#ff8b80] transition-colors cursor-pointer"
+            >
+              Ganti akun
+            </button>
+          </div>
+
           {/* Brand Header */}
-          <div className="flex flex-col items-center text-center">
+          <div className="mt-5 flex flex-col items-center text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#d6ff43] text-[#09112b] shadow-md">
               <Swords className="h-6 w-6" />
             </span>
             <h1 className="mt-4 text-2xl font-black tracking-tight text-[#fffdf8] sm:text-3xl">
-              Masuk ke Duel TIU Instansi
+              Lengkapi Profil Duel
             </h1>
             <p className="mt-1.5 max-w-md text-xs text-[#dce5ff]/75 sm:text-sm">
-              Cukup atur username (sudah dibuat acak) dan pilih Kementerian/Lembaga yang ingin kamu bela di perangkat ini.
+              Atur username untuk papan peringkat individu dan pilih Kementerian/Lembaga yang ingin kamu bela.
             </p>
           </div>
 
@@ -2641,7 +3360,7 @@ export function DuelTiuApp() {
           </button>
 
           <p className="mt-3 text-center text-[11px] text-[#dce5ff]/55">
-            Progresmu tersimpan di perangkat ini · Langsung siap duel online &amp; lawan teman.
+            Progres, Elo individu, dan riwayat duel otomatis tersinkron ke akun Google di semua perangkat.
           </p>
         </form>
       </div>
@@ -2985,15 +3704,15 @@ export function DuelTiuApp() {
                 </button>
               </div>
 
-              {/* Compact status indicator */}
-              <div className="mt-4 flex items-center justify-center gap-1.5 text-xs font-bold">
+              {/* Compact live online player count (active real + ghost players) */}
+              <div className="mt-4 flex items-center justify-center gap-1.5 text-xs font-bold tabular-nums">
                 <span
                   className={`h-2 w-2 rounded-full ${
                     isOnline ? "bg-[#5fd38a]" : "bg-[#ff7a6e]"
                   }`}
                 />
                 <span className={isOnline ? "text-[#5fd38a]" : "text-[#ff7a6e]"}>
-                  {isOnline ? "Online" : "Offline"}
+                  {isOnline ? `${onlinePlayerCount} online` : "Offline"}
                 </span>
               </div>
             </section>
@@ -3099,12 +3818,9 @@ export function DuelTiuApp() {
                       <li key={item.playerId}>
                         <button
                           type="button"
-                          onClick={() => {
-                            setRankMode("individu");
-                            setActiveTab("peringkat");
-                          }}
+                          onClick={() => setSelectedPlayerProfileId(item.playerId)}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
-                            item.isSelf ? "bg-[#dce5ff]/12" : "hover:bg-[#dce5ff]/8"
+                            item.isSelf ? "bg-[#dce5ff]/12 hover:bg-[#dce5ff]/18" : "hover:bg-[#dce5ff]/8"
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -3130,11 +3846,8 @@ export function DuelTiuApp() {
                         <li>
                           <button
                             type="button"
-                            onClick={() => {
-                              setRankMode("individu");
-                              setActiveTab("peringkat");
-                            }}
-                            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs cursor-pointer"
+                            onClick={() => setSelectedPlayerProfileId(playerIndivRank.playerId)}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#dce5ff]/12 px-2 py-1.5 text-xs transition-colors hover:bg-[#dce5ff]/18 cursor-pointer"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span className="w-4 text-center font-semibold text-[#d6ff43] tabular-nums">
@@ -3463,12 +4176,14 @@ export function DuelTiuApp() {
                     {rankedIndividuals.slice(0, 3).map((item, idx) => {
                       const accent =
                         idx === 0
-                          ? "border-[#d6ff43] bg-[#162456]"
-                          : "border-[#243980] bg-[#0b1536]";
+                          ? "border-[#d6ff43] bg-[#162456] hover:bg-[#1c2e6b]"
+                          : "border-[#243980] bg-[#0b1536] hover:border-[#d6ff43]/60 hover:bg-[#11204f]";
                       return (
-                        <div
+                        <button
                           key={item.playerId}
-                          className={`flex flex-col items-center rounded-2xl border p-5 text-center ${accent}`}
+                          type="button"
+                          onClick={() => setSelectedPlayerProfileId(item.playerId)}
+                          className={`flex flex-col items-center rounded-2xl border p-5 text-center transition-colors cursor-pointer ${accent}`}
                         >
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
@@ -3497,7 +4212,7 @@ export function DuelTiuApp() {
                           <p className="mt-0.5 text-[11px] text-[#dce5ff]/65 tabular-nums">
                             {item.gamesPlayed} duel · {item.acc}% benar
                           </p>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -3559,10 +4274,14 @@ export function DuelTiuApp() {
                   {/* Full Individual List */}
                   <div className="mt-4 overflow-hidden rounded-2xl border border-[#243980] divide-y divide-[#243980]/60">
                     {filteredIndividuals.map((item) => (
-                      <div
+                      <button
                         key={item.playerId}
-                        className={`flex items-center justify-between gap-3 px-4 py-3 ${
-                          item.isSelf ? "bg-[#162456]" : "bg-[#0b1536]/60"
+                        type="button"
+                        onClick={() => setSelectedPlayerProfileId(item.playerId)}
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
+                          item.isSelf
+                            ? "bg-[#162456] hover:bg-[#1c2e6b]"
+                            : "bg-[#0b1536]/60 hover:bg-[#162456]/75"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-3">
@@ -3594,7 +4313,7 @@ export function DuelTiuApp() {
                         <span className="shrink-0 text-sm font-extrabold text-[#d6ff43] tabular-nums">
                           {item.elo}
                         </span>
-                      </div>
+                      </button>
                     ))}
                     {filteredIndividuals.length === 0 && (
                       <p className="py-8 text-center text-xs text-[#dce5ff]/60">
@@ -3846,8 +4565,19 @@ export function DuelTiuApp() {
             <div className="rounded-3xl border border-[#243980] bg-[#101b42]/92 p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-extrabold text-[#fffdf8]">Riwayat Duel Terakhir</h2>
+                {historyLoading && state.history.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#dce5ff]/65">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#d6ff43]" />
+                    Memuat...
+                  </span>
+                )}
               </div>
-              {state.history.length === 0 ? (
+              {historyLoading && state.history.length === 0 ? (
+                <div className="mt-4 flex items-center justify-center gap-2 rounded-2xl border border-[#243980]/70 bg-[#0b1536] p-6 text-sm text-[#dce5ff]/75">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#d6ff43]" />
+                  <span>Memuat riwayat duel dari akun Google...</span>
+                </div>
+              ) : state.history.length === 0 ? (
                 <p className="mt-4 rounded-2xl border border-dashed border-[#243980] bg-[#0b1536] p-6 text-center text-sm text-[#dce5ff]/65">
                   Belum ada riwayat pertandingan. Mulai duel pertamamu dari tab Main!
                 </p>
@@ -3922,6 +4652,25 @@ export function DuelTiuApp() {
                     );
                   })}
 
+                  {historyHasMore && (
+                    <div className="pt-2 flex justify-center">
+                      <button
+                        type="button"
+                        disabled={historyLoading}
+                        onClick={() => {
+                          void handleLoadMoreHistory();
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#243980] bg-[#0b1536] px-4 py-2 text-xs font-bold text-[#dce5ff] hover:border-[#d6ff43] hover:text-[#d6ff43] disabled:opacity-60 cursor-pointer"
+                      >
+                        {historyLoading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Muat riwayat lebih lama
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -5052,8 +5801,18 @@ export function DuelTiuApp() {
                 <button
                   type="button"
                   onClick={() => {
-                    setState((prev) => ({ ...prev, instansiCode: instansiDetailObj.code }));
+                    const nextState: DuelState = {
+                      ...stateRef.current,
+                      instansiCode: instansiDetailObj.code,
+                    };
+                    setState(nextState);
+                    stateRef.current = nextState;
                     setSelectedInstansiDetail(null);
+                    void updatePlayerIdentityFields(nextState, {
+                      instansiCode: instansiDetailObj.code,
+                    }).then(() => {
+                      indivLoadedRef.current = false;
+                    });
                   }}
                   className="w-full rounded-2xl border border-[#243980] bg-[#0b1536] py-2.5 text-sm font-bold text-[#dce5ff] hover:border-[#d6ff43] cursor-pointer"
                 >
@@ -5161,7 +5920,42 @@ export function DuelTiuApp() {
               </button>
             </div>
 
-            <div className="mt-4 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName ?? state.nickname}
+                    referrerPolicy="no-referrer"
+                    className="h-9 w-9 shrink-0 rounded-full border border-[#243980] object-cover"
+                  />
+                ) : (
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#162456] text-xs font-black text-[#d6ff43]">
+                    {(authUser.displayName ?? state.nickname).slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#d6ff43]">
+                    Akun Google Tersinkron
+                  </p>
+                  <p className="truncate text-xs font-bold text-[#fffdf8]">
+                    {authUser.email ?? authUser.displayName ?? "Pengguna Google"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleSignOut();
+                }}
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[#e43d2f]/50 bg-[#e43d2f]/12 px-3 py-1.5 text-xs font-bold text-[#ff8b80] whitespace-nowrap hover:bg-[#e43d2f]/20 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Keluar Akun
+              </button>
+            </div>
+
+            <div className="mt-3 rounded-2xl border border-[#243980] bg-[#0b1536] p-3.5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#dce5ff]/60">
                 Nama panggilan
               </p>
@@ -5239,19 +6033,17 @@ export function DuelTiuApp() {
                     key={item.code}
                     type="button"
                     onClick={() => {
-                      const cur = stateRef.current;
-                      setState((prev) => ({ ...prev, instansiCode: item.code }));
-                      setShowInstansiModal(false);
-                      void syncPlayerLeaderboardProfile({
-                        playerId: cur.guestId,
-                        nickname: cur.nickname,
+                      const nextState: DuelState = {
+                        ...stateRef.current,
                         instansiCode: item.code,
-                        elo: cur.elo,
-                        gamesPlayed: cur.gamesPlayed,
-                        wins: cur.wins,
-                        correctAnswers: cur.totalCorrect,
-                        totalQuestions: cur.totalQuestions,
-                        bestStreak: cur.bestStreak,
+                      };
+                      setState(nextState);
+                      stateRef.current = nextState;
+                      setShowInstansiModal(false);
+                      void updatePlayerIdentityFields(nextState, {
+                        instansiCode: item.code,
+                      }).then(() => {
+                        indivLoadedRef.current = false;
                       });
                     }}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
@@ -5302,6 +6094,205 @@ export function DuelTiuApp() {
             setFriendError(null);
           }}
         />
+      )}
+
+      {/* === MODAL: PROFIL & RIWAYAT DUEL PEMAIN === */}
+      {selectedPlayerProfile && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedPlayerProfileId(null)}
+        >
+          <div
+            className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#243980] bg-[#101b42] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-[#243980]/80 p-5">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <InstansiBadge instansi={selectedPlayerProfile.instansi} size="md" />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="truncate text-base font-extrabold text-[#fffdf8]">
+                      {selectedPlayerProfile.nickname}
+                    </h3>
+                    {selectedPlayerProfile.isSelf && (
+                      <span className="rounded-full bg-[#d6ff43] px-2 py-0.5 text-[10px] font-black text-[#09112b]">
+                        Kamu
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-xs font-medium text-[#dce5ff]/70">
+                    Peringkat #{selectedPlayerProfile.rank} · {selectedPlayerProfile.instansi.shortName} ·{" "}
+                    <span className="text-[#d6ff43] font-semibold">
+                      {selectedPlayerProfile.tier.name}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPlayerProfileId(null)}
+                aria-label="Tutup profil pemain"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#243980] bg-[#0b1536] text-[#dce5ff] transition-colors hover:border-[#d6ff43] hover:text-[#d6ff43] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Stats Summary */}
+            <div className="border-b border-[#243980]/70 bg-[#0b1536]/60 px-5 py-4">
+              <div className="grid grid-cols-4 gap-2.5">
+                <div className="rounded-xl border border-[#243980] bg-[#101b42] p-2.5 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#dce5ff]/55">
+                    Elo
+                  </p>
+                  <p className="mt-0.5 text-lg font-black text-[#d6ff43] tabular-nums">
+                    {selectedPlayerProfile.elo}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#243980] bg-[#101b42] p-2.5 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#dce5ff]/55">
+                    Duel
+                  </p>
+                  <p className="mt-0.5 text-lg font-black text-[#fffdf8] tabular-nums">
+                    {selectedPlayerProfile.gamesPlayed}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#243980] bg-[#101b42] p-2.5 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#dce5ff]/55">
+                    Menang
+                  </p>
+                  <p className="mt-0.5 text-lg font-black text-[#fffdf8] tabular-nums">
+                    {selectedPlayerProfile.winRatePct}%
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#243980] bg-[#101b42] p-2.5 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#dce5ff]/55">
+                    Akurasi
+                  </p>
+                  <p className="mt-0.5 text-lg font-black text-[#fffdf8] tabular-nums">
+                    {selectedPlayerProfile.acc}%
+                  </p>
+                </div>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#dce5ff]/70">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Flame className="h-3.5 w-3.5 text-[#d6ff43]" />
+                  Streak terbaik:{" "}
+                  <strong className="text-[#fffdf8] tabular-nums">
+                    {selectedPlayerProfile.bestStreak} menang beruntun
+                  </strong>
+                </span>
+                <span className="tabular-nums">
+                  {selectedPlayerProfile.wins}M · {selectedPlayerProfile.correctAnswers}/
+                  {selectedPlayerProfile.totalQuestions} benar
+                </span>
+              </div>
+            </div>
+
+            {/* Match History Section */}
+            <div className="flex items-center justify-between px-5 pt-4 pb-2">
+              <h4 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#dce5ff]/75">
+                <Swords className="h-3.5 w-3.5 text-[#d6ff43]" />
+                Riwayat Duel
+              </h4>
+              {ghostHistoryLoading && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#dce5ff]/60">
+                  <Loader2 className="h-3 w-3 animate-spin text-[#d6ff43]" />
+                  Memuat terbaru...
+                </span>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 pb-5">
+              {selectedProfileHistory === null ? (
+                <div className="rounded-2xl border border-[#243980] bg-[#0b1536]/80 p-5 text-center">
+                  <Shield className="mx-auto h-6 w-6 text-[#dce5ff]/45" />
+                  <p className="mt-2 text-xs font-semibold text-[#fffdf8]">
+                    Riwayat duel privat
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#dce5ff]/65">
+                    Detail riwayat pertandingan akun pemain lain dilindungi untuk menjaga privasi.
+                  </p>
+                </div>
+              ) : selectedProfileHistory.length === 0 ? (
+                <div className="rounded-2xl border border-[#243980] bg-[#0b1536]/80 p-5 text-center text-xs text-[#dce5ff]/65">
+                  Belum ada riwayat duel yang tercatat.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {selectedProfileHistory.map((m) => {
+                    const oppInst = getInstansi(m.opponentInstansi);
+                    const topicLabel =
+                      m.topic === "campuran"
+                        ? "Campuran"
+                        : DUEL_TOPICS.find((t) => t.id === m.topic)?.label ?? m.topic;
+                    const outcomeLabel =
+                      m.outcome === "win" ? "MENANG" : m.outcome === "loss" ? "KALAH" : "SERI";
+                    const outcomeBadgeClass =
+                      m.outcome === "win"
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/35"
+                        : m.outcome === "loss"
+                        ? "bg-rose-500/20 text-rose-300 border-rose-400/35"
+                        : "bg-amber-500/20 text-amber-200 border-amber-400/35";
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-[#243980]/80 bg-[#0b1536]/80 px-3.5 py-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-black tracking-wide ${outcomeBadgeClass}`}
+                            >
+                              {outcomeLabel}
+                            </span>
+                            <InstansiBadge instansi={oppInst} size="xs" />
+                            <span className="truncate text-xs font-bold text-[#fffdf8]">
+                              vs {m.opponentName}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[11px] font-medium text-[#dce5ff]/55 tabular-nums">
+                            {formatRelativeTimeAgo(m.timestamp)}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#dce5ff]/70 tabular-nums">
+                          <span>
+                            {oppInst.shortName} · {m.difficulty === "hots" ? "HOTS" : "Standar"} ·{" "}
+                            {topicLabel}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-[#fffdf8]">
+                              {m.playerScore}-{m.opponentScore} ({m.playerPoints} vs {m.opponentPoints})
+                            </span>
+                            {m.isRanked && (
+                              <span
+                                className={`font-extrabold ${
+                                  m.eloDelta > 0
+                                    ? "text-emerald-300"
+                                    : m.eloDelta < 0
+                                    ? "text-rose-300"
+                                    : "text-[#dce5ff]/70"
+                                }`}
+                              >
+                                {m.eloDelta >= 0 ? `+${m.eloDelta}` : m.eloDelta} Elo
+                              </span>
+                            )}
+                            {m.isRanked && m.instansiDelta !== 0 && (
+                              <span className="rounded bg-[#162456] px-1.5 py-0.5 text-[10px] font-bold text-[#d6ff43]">
+                                Instansi {m.instansiDelta > 0 ? `+${m.instansiDelta}` : m.instansiDelta}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

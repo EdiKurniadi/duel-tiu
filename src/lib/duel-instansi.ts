@@ -1,3 +1,9 @@
+import {
+  getGhostDerivedInstansiRatings,
+  getGhostLeaderboardBaseline,
+  pickActiveGhostOpponent,
+} from "./ghost-ledger";
+
 export type InstansiGroup = "Kementerian" | "Lembaga";
 
 export interface Instansi {
@@ -294,18 +300,23 @@ export function createDefaultTopicElos(): Record<string, number> {
 }
 
 export function createDefaultInstansiRatings(): Record<string, InstansiRatingEntry> {
+  const derived = getGhostDerivedInstansiRatings();
   const map: Record<string, InstansiRatingEntry> = {};
   for (const item of INSTANSI_LIST) {
-    // Seed base matches & accuracy so podium looks lively right away
-    const seedMatches = 320 + Math.round((item.baseElo - 1480) * 14);
-    const seedAcc = 0.56 + Math.max(0, (item.baseElo - 1480) / 220);
-    const totalQuestions = seedMatches * 5;
-    map[item.code] = {
-      elo: item.baseElo,
-      matches: seedMatches,
-      correctAnswers: Math.round(totalQuestions * Math.min(0.84, seedAcc)),
-      totalQuestions,
-    };
+    const entry = derived[item.code];
+    map[item.code] = entry
+      ? {
+          elo: entry.elo,
+          matches: entry.matches,
+          correctAnswers: entry.correctAnswers,
+          totalQuestions: entry.totalQuestions,
+        }
+      : {
+          elo: 1500,
+          matches: 0,
+          correctAnswers: 0,
+          totalQuestions: 0,
+        };
   }
   return map;
 }
@@ -683,9 +694,11 @@ function pickGhostNickname(): string {
 }
 
 export interface SimulatedOpponent {
+  ghostId: string;
   nickname: string;
   instansi: Instansi;
   elo: number;
+  gamesPlayed?: number;
   isGhost: true;
 }
 
@@ -700,17 +713,11 @@ export function createSimulatedOpponent(
   playerElo: number,
   targetInstansiCode?: string | null
 ): SimulatedOpponent {
-  const instansi =
-    targetInstansiCode && INSTANSI_MAP[targetInstansiCode]
-      ? INSTANSI_MAP[targetInstansiCode]
-      : (() => {
-          const candidates = INSTANSI_LIST.filter((i) => i.code !== playerInstansiCode);
-          return candidates[Math.floor(Math.random() * candidates.length)] ?? INSTANSI_LIST[0];
-        })();
-  const nickname = pickGhostNickname();
-  const offset = Math.round((Math.random() - 0.48) * 240);
-  const elo = Math.max(900, Math.round(playerElo + offset));
-  return { nickname, instansi, elo, isGhost: true };
+  return pickActiveGhostOpponent({
+    playerInstansiCode,
+    playerElo,
+    targetInstansiCode,
+  });
 }
 
 /**
@@ -854,25 +861,6 @@ export interface IndividualRankEntry {
   isSeed?: boolean;
 }
 
-export const SEEDED_INDIVIDUAL_LEADERBOARD: IndividualRankEntry[] = [
-  { playerId: "seed-p01", nickname: "raka_kmnk", instansiCode: "kemenkeu", elo: 1465, gamesPlayed: 64, wins: 51, correctAnswers: 268, totalQuestions: 320, bestStreak: 9, isSeed: true },
-  { playerId: "seed-p02", nickname: "nadia.p", instansiCode: "bps", elo: 1442, gamesPlayed: 58, wins: 45, correctAnswers: 241, totalQuestions: 290, bestStreak: 8, isSeed: true },
-  { playerId: "seed-p03", nickname: "PejuangSKD418", instansiCode: "kemenkum", elo: 1418, gamesPlayed: 52, wins: 39, correctAnswers: 210, totalQuestions: 260, bestStreak: 7, isSeed: true },
-  { playerId: "seed-p04", nickname: "Dimas Saputra", instansiCode: "bpkp", elo: 1395, gamesPlayed: 47, wins: 35, correctAnswers: 188, totalQuestions: 235, bestStreak: 6, isSeed: true },
-  { playerId: "seed-p05", nickname: "anakstan24", instansiCode: "kemenkeu", elo: 1372, gamesPlayed: 45, wins: 32, correctAnswers: 178, totalQuestions: 225, bestStreak: 6, isSeed: true },
-  { playerId: "seed-p06", nickname: "dinda", instansiCode: "kemendikdasmen", elo: 1354, gamesPlayed: 41, wins: 29, correctAnswers: 162, totalQuestions: 205, bestStreak: 5, isSeed: true },
-  { playerId: "seed-p07", nickname: "tiu_hunter", instansiCode: "bpk", elo: 1336, gamesPlayed: 39, wins: 27, correctAnswers: 151, totalQuestions: 195, bestStreak: 6, isSeed: true },
-  { playerId: "seed-p08", nickname: "CalonASN732", instansiCode: "polri", elo: 1318, gamesPlayed: 36, wins: 24, correctAnswers: 138, totalQuestions: 180, bestStreak: 5, isSeed: true },
-  { playerId: "seed-p09", nickname: "mba_tiu", instansiCode: "kemenkes", elo: 1298, gamesPlayed: 34, wins: 22, correctAnswers: 129, totalQuestions: 170, bestStreak: 4, isSeed: true },
-  { playerId: "seed-p10", nickname: "Fajar", instansiCode: "bkn", elo: 1281, gamesPlayed: 31, wins: 20, correctAnswers: 117, totalQuestions: 155, bestStreak: 4, isSeed: true },
-  { playerId: "seed-p11", nickname: "kopisusu99", instansiCode: "kejaksaan", elo: 1264, gamesPlayed: 29, wins: 18, correctAnswers: 108, totalQuestions: 145, bestStreak: 4, isSeed: true },
-  { playerId: "seed-p12", nickname: "salsa_ay", instansiCode: "kemenag", elo: 1246, gamesPlayed: 27, wins: 16, correctAnswers: 99, totalQuestions: 135, bestStreak: 3, isSeed: true },
-  { playerId: "seed-p13", nickname: "bagas77", instansiCode: "kemkomdigi", elo: 1228, gamesPlayed: 24, wins: 14, correctAnswers: 87, totalQuestions: 120, bestStreak: 3, isSeed: true },
-  { playerId: "seed-p14", nickname: "vina2001", instansiCode: "atr-bpn", elo: 1212, gamesPlayed: 22, wins: 12, correctAnswers: 78, totalQuestions: 110, bestStreak: 3, isSeed: true },
-  { playerId: "seed-p15", nickname: "TimCASN295", instansiCode: "kemenhub", elo: 1194, gamesPlayed: 20, wins: 10, correctAnswers: 70, totalQuestions: 100, bestStreak: 3, isSeed: true },
-  { playerId: "seed-p16", nickname: "rizky.id", instansiCode: "kemendagri", elo: 1178, gamesPlayed: 18, wins: 9, correctAnswers: 61, totalQuestions: 90, bestStreak: 2, isSeed: true },
-  { playerId: "seed-p17", nickname: "ayu", instansiCode: "kemlu", elo: 1159, gamesPlayed: 16, wins: 7, correctAnswers: 53, totalQuestions: 80, bestStreak: 2, isSeed: true },
-  { playerId: "seed-p18", nickname: "budi.santuy", instansiCode: "kemenpu", elo: 1138, gamesPlayed: 14, wins: 6, correctAnswers: 45, totalQuestions: 70, bestStreak: 2, isSeed: true },
-  { playerId: "seed-p19", nickname: "koko.asn", instansiCode: "kemenpanrb", elo: 1112, gamesPlayed: 12, wins: 4, correctAnswers: 36, totalQuestions: 60, bestStreak: 2, isSeed: true },
-  { playerId: "seed-p20", nickname: "rere.tiu", instansiCode: "brin", elo: 1084, gamesPlayed: 9, wins: 3, correctAnswers: 25, totalQuestions: 45, bestStreak: 1, isSeed: true },
-];
+export function getSeededIndividualLeaderboard(): IndividualRankEntry[] {
+  return getGhostLeaderboardBaseline();
+}
