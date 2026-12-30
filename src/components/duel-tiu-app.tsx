@@ -316,9 +316,11 @@ const QuestionStage = memo(function QuestionStage({
       }`}
     >
       <div className="my-auto flex w-full flex-col items-center">
-        <div className="mx-auto w-full max-w-2xl text-center text-lg font-bold leading-relaxed sm:text-xl">
-          <MathText text={question.prompt} tone={darkCards ? "dark" : "light"} />
-        </div>
+        {question.topic !== "figural" && (
+          <div className="mx-auto w-full max-w-2xl text-center text-lg font-bold leading-relaxed sm:text-xl">
+            <MathText text={question.prompt} tone={darkCards ? "dark" : "light"} />
+          </div>
+        )}
 
         {/* Sequence (Pola Angka) */}
         {question.sequence && (
@@ -393,7 +395,11 @@ const QuestionStage = memo(function QuestionStage({
 
         {/* Figural Stimulus (compact, unclipped, light inner surface) */}
         {question.figuralStimulus && (
-          <div className="mt-2.5 flex shrink-0 justify-center rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-2 sm:p-2.5 shadow-sm">
+          <div
+            className={`${
+              question.topic === "figural" ? "" : "mt-2.5"
+            } flex shrink-0 justify-center rounded-2xl border border-[#dce5ff] bg-[#fffdf8] p-2 sm:p-2.5 shadow-sm`}
+          >
             <FiguralStimulusView stimulus={question.figuralStimulus} compact />
           </div>
         )}
@@ -4066,9 +4072,11 @@ export function DuelTiuApp() {
                             {formatSecondsShort(rec.oppTimeMs)} ({rec.oppPoints} pt)
                           </span>
                         </div>
-                        <div className="text-sm font-semibold text-[#fffdf8]">
-                          <MathText text={rec.question.prompt} tone="dark" />
-                        </div>
+                        {rec.question.topic !== "figural" && (
+                          <div className="text-sm font-semibold text-[#fffdf8]">
+                            <MathText text={rec.question.prompt} tone="dark" />
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-2 text-xs">
                           <span className="rounded-lg bg-[#101b42] px-2.5 py-1 text-[#dce5ff]">
                             Kamu:{" "}
