@@ -5104,20 +5104,14 @@ export function DuelTiuApp() {
                           <InstansiBadge instansi={oppInst} size="xs" />
                           <div className="min-w-0">
                             <p className="truncate font-bold text-[#fffdf8]">
-                              vs {m.opponentName} ({oppInst.shortName})
+                              vs {m.opponentName}
+                              <span className="hidden sm:inline"> ({oppInst.shortName})</span>
                             </p>
                             <p className="text-[11px] text-[#dce5ff]/65">
-                              {m.difficulty === "hots" ? "HOTS 90s" : "Standard 45s"} ·{" "}
-                              {m.matchMode === "friend"
-                                ? "Teman Live"
-                                : m.matchMode === "online"
-                                ? "Online Ranked"
-                                : m.matchMode === "bot"
-                                ? "Rival AI"
-                                : m.isRanked
-                                ? "Ranked"
-                                : "Unranked"}{" "}
-                              · {formatSeconds(m.playerTimeMs)}
+                              {m.difficulty === "hots" ? "HOTS 90s" : "Standard 45s"}
+                              {m.matchMode === "friend" ? " · Teman Live" : ""}
+                              {" · "}
+                              {formatSeconds(m.playerTimeMs)}
                               {m.forfeited ? " · Keluar awal" : ""}
                             </p>
                           </div>
