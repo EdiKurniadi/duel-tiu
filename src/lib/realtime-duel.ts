@@ -2056,7 +2056,7 @@ export async function fetchGhostStatsAll(): Promise<Record<string, GhostStatsEnt
         where("elo", ">=", 100),
         orderBy("elo", "desc"),
         orderBy(documentId(), "asc"),
-        limit(50)
+        limit(100)
       )
     );
     snap.forEach((docSnap) => {
@@ -2068,7 +2068,7 @@ export async function fetchGhostStatsAll(): Promise<Record<string, GhostStatsEnt
     if (isMissingIndexError(error)) {
       try {
         const snap = await getDocs(
-          query(collection(db, path), where("elo", ">=", 100), limit(50))
+          query(collection(db, path), where("elo", ">=", 100), limit(100))
         );
         snap.forEach((docSnap) => {
           const parsed = parseGhostStatDoc(docSnap);

@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isValidGhostId(id) {
-      return id is string && id.size() == 8 && id.matches('^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$');
+      return id is string && id.size() == 8 && id.matches('^ghost-(0[1-9]|[1-8][0-9]|9[0-7])$');
     }
 
     function isValidInstansiCode(code) {
@@ -763,14 +763,14 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 6. GLOBAL EVOLVING GHOST PLAYERS (STRICT 47 IDS + SINGLE-MATCH DELTA CAPS)
+    // 6. GLOBAL EVOLVING GHOST PLAYERS (STRICT 97 IDS + SINGLE-MATCH DELTA CAPS)
     // =========================================================================
 
     match /ghost_stats/{ghostId} {
       allow get: if isSignedIn() && isValidGhostId(ghostId);
       allow list: if isSignedIn()
         && resource.data.elo >= 100
-        && request.query.limit <= 50;
+        && request.query.limit <= 100;
 
       allow create: if isVerified()
         && isValidGhostId(ghostId)

@@ -731,12 +731,16 @@ export function planOpponentAnswers(params: {
   questions: { options: { key: string }[]; correctKey: string; prompt?: string }[];
 }): PlannedOpponentAnswer[] {
   const { opponentElo, difficulty, questions } = params;
-  const baseAcc = difficulty === "standard" ? 0.62 : 0.52;
-  const eloShift = Math.max(-0.22, Math.min(0.28, (opponentElo - 1200) / 800));
-  const accuracy = Math.max(0.28, Math.min(0.9, baseAcc + eloShift));
+  const baseAcc = difficulty === "standard" ? 0.6 : 0.52;
+  const eloShift = Math.max(-0.22, Math.min(0.28, (opponentElo - 1200) / 750));
+  const accuracy = Math.max(0.24, Math.min(0.9, baseAcc + eloShift));
 
-  const minMs = difficulty === "standard" ? 5000 : 10000;
-  const maxMs = difficulty === "standard" ? 38000 : 58000;
+  const minMs = difficulty === "standard" ? 4200 : 9000;
+  const hardCap = difficulty === "standard" ? 41500 : 82000;
+  const baseMeanMs =
+    difficulty === "standard"
+      ? Math.max(9000, Math.min(25000, 17000 - (opponentElo - 1200) * 18))
+      : Math.max(21000, Math.min(50000, 35000 - (opponentElo - 1200) * 32));
 
   return questions.map((q) => {
     const isCorrect = Math.random() < accuracy;
@@ -745,12 +749,10 @@ export function planOpponentAnswers(params: {
       ? q.correctKey
       : distractors[Math.floor(Math.random() * distractors.length)] ?? q.correctKey;
 
-    // Rata-rata dua angka acak agar waktu mengelompok alami di tengah
     const bell = (Math.random() + Math.random()) / 2;
-    // Tambah sedikit pengaruh panjang teks soal
-    const lenBoost = q.prompt ? Math.min(4500, Math.max(0, (q.prompt.length - 80) * 22)) : 0;
-    const raw = minMs + bell * (maxMs - minMs) + lenBoost;
-    const hardCap = difficulty === "standard" ? 41500 : 82000;
+    const spread = 0.65 + bell * 0.72;
+    const lenBoost = q.prompt ? Math.min(4500, Math.max(0, (q.prompt.length - 80) * 20)) : 0;
+    const raw = baseMeanMs * spread + lenBoost;
 
     return {
       chosenKey,

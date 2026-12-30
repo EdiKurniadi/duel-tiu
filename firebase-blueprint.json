@@ -578,10 +578,10 @@
     },
     "GhostStat": {
       "title": "GhostStat",
-      "description": "Globally evolving statistics for one of the 47 ghost players (ghost-01..ghost-47), updated atomically after duels against verified players.",
+      "description": "Globally evolving statistics for one of the 97 ghost players (ghost-01..ghost-97), updated atomically after duels against verified players.",
       "type": "object",
       "properties": {
-        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$" },
+        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-8][0-9]|9[0-7])$" },
         "nickname": { "type": "string", "minLength": 1, "maxLength": 24 },
         "instansiCode": { "type": "string", "minLength": 2, "maxLength": 32 },
         "elo": { "type": "number" },
@@ -616,7 +616,7 @@
       "description": "Append-only match record for a ghost player's duel against a verified Google-authenticated player.",
       "type": "object",
       "properties": {
-        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-3][0-9]|4[0-7])$" },
+        "ghostId": { "type": "string", "pattern": "^ghost-(0[1-9]|[1-8][0-9]|9[0-7])$" },
         "matchId": { "type": "string", "minLength": 2, "maxLength": 64 },
         "timestamp": { "type": "number" },
         "difficulty": { "type": "string", "enum": ["standard", "hots"] },
@@ -684,7 +684,7 @@
     },
     "/ghost_stats/{ghostId}": {
       "schema": { "$ref": "#/entities/GhostStat" },
-      "description": "Globally evolving statistics for the 47 ghost players, updated atomically on duels with verified players."
+      "description": "Globally evolving statistics for the 97 ghost players, updated atomically on duels with verified players."
     },
     "/ghost_stats/{ghostId}/history/{matchId}": {
       "schema": { "$ref": "#/entities/GhostMatchHistory" },

@@ -70,7 +70,6 @@ import {
   getTodayKey,
   getWeekKey,
   INSTANSI_LIST,
-  planOpponentAnswers,
   readDuelState,
   saveDuelState,
   type DuelState,
@@ -84,13 +83,25 @@ import {
   formatRelativeTimeAgo,
   getActiveGhostIds,
   getGhostBaselineStats,
-  getGhostLeaderboardBaseline,
   getGhostSeedHistoryItems,
+  getLiveGhostHistoryItems,
+  getLiveGhostSimSnapshot,
+  getMergedGhostStatsMap,
   isGhostPlayerId,
+  LIVE_GHOST_DUEL_INTERVAL_MS,
   pickActiveGhostOpponent,
-  rollProgressiveGhostFallbackDelayMs,
+  planMatchmakingGhostFallback,
   type GhostStatsEntry,
 } from "@/lib/ghost-ledger";
+import {
+  createGhostMatchProfile,
+  pickGhostReplyReaction,
+  pickGhostRevealReaction,
+  resolveGhostRoundAnswer,
+  rollGhostRematchAcceptDelayMs,
+  rollGhostRematchInvitation,
+  type GhostMatchProfile,
+} from "@/lib/ghost-behavior";
 import {
   DUEL_TIME_LIMIT_SEC,
   DUEL_TOPICS,
@@ -468,6 +479,13 @@ export function DuelTiuApp() {
     [onlineTickMs, activeRealCount]
   );
 
+  // Synchronized 2-minute ghost-vs-ghost duel epoch driving live individual & instansi rankings
+  const liveGhostEpoch = Math.floor(onlineTickMs / LIVE_GHOST_DUEL_INTERVAL_MS);
+  const liveGhostSimSnapshot = useMemo(
+    () => getLiveGhostSimSnapshot(liveGhostEpoch * LIVE_GHOST_DUEL_INTERVAL_MS),
+    [liveGhostEpoch]
+  );
+
   // Mandatory Google Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -540,6 +558,7 @@ export function DuelTiuApp() {
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [opponentForfeited, setOpponentForfeited] = useState(false);
   const [rematchState, setRematchState] = useState<RematchState>("idle");
+  const [rematchPromptText, setRematchPromptText] = useState<string | null>(null);
 
   // Active match state
   const [isRankedMatch, setIsRankedMatch] = useState(true);
@@ -585,6 +604,12 @@ export function DuelTiuApp() {
   const oBubbleTimeoutRef = useRef<number | null>(null);
   const searchStage2Ref = useRef<number | null>(null);
   const searchFallbackRef = useRef<number | null>(null);
+  const ghostRematchTimeoutRef = useRef<number | null>(null);
+  const ghostReplyTimeoutRef = useRef<number | null>(null);
+  const ghostProfileRef = useRef<GhostMatchProfile | null>(null);
+  const ghostReactionCountRef = useRef<number>(0);
+  const ghostLastReactionRoundRef = useRef<number>(-1);
+  const rematchStateRef = useRef<RematchState>("idle");
 
   const queueUnsubRef = useRef<(() => void) | null>(null);
   const roomUnsubRef = useRef<(() => void) | null>(null);
@@ -678,6 +703,9 @@ export function DuelTiuApp() {
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+  useEffect(() => {
+    rematchStateRef.current = rematchState;
+  }, [rematchState]);
 
   // Apply html.calm class for reduced motion
   useEffect(() => {
@@ -1198,6 +1226,10 @@ export function DuelTiuApp() {
       window.clearTimeout(revealTimeoutRef.current);
       revealTimeoutRef.current = null;
     }
+    if (ghostReplyTimeoutRef.current) {
+      window.clearTimeout(ghostReplyTimeoutRef.current);
+      ghostReplyTimeoutRef.current = null;
+    }
   }, []);
 
   const clearSearchTimers = useCallback(() => {
@@ -1212,6 +1244,10 @@ export function DuelTiuApp() {
     if (matchingTimeoutRef.current) {
       window.clearTimeout(matchingTimeoutRef.current);
       matchingTimeoutRef.current = null;
+    }
+    if (ghostRematchTimeoutRef.current) {
+      window.clearTimeout(ghostRematchTimeoutRef.current);
+      ghostRematchTimeoutRef.current = null;
     }
   }, []);
 
@@ -1445,15 +1481,31 @@ export function DuelTiuApp() {
       return;
     }
 
-    // Organic bot reply when playing fallback bot
-    if (opponent && matchModeRef.current === "bot" && Math.random() < 0.38) {
-      const replies = ["Mantap!", "Gas!", "Semangat!", "Susah 😅", "Siap!"];
-      const pick = replies[Math.floor(Math.random() * replies.length)];
-      window.setTimeout(() => {
-        if (phaseRef.current === "playing" && !prefsRef.current.muteReactions) {
-          triggerBubble("opp", pick);
-        }
-      }, 900 + Math.random() * 1100);
+    // Tone-matched contextual ghost reply when playing against a ghost rival
+    if (opponent && matchModeRef.current === "bot") {
+      const profile =
+        ghostProfileRef.current ??
+        createGhostMatchProfile({ ghostId: opponent.ghostId, elo: opponent.elo });
+      ghostProfileRef.current = profile;
+      const playerTotalPoints = recordsRef.current.reduce((s, r) => s + r.playerPoints, 0);
+      const oppTotalPoints = recordsRef.current.reduce((s, r) => s + r.oppPoints, 0);
+      const reply = pickGhostReplyReaction({
+        playerText: text,
+        profile,
+        playerTotalPoints,
+        oppTotalPoints,
+        reactionsSentCount: ghostReactionCountRef.current,
+      });
+      if (reply) {
+        if (ghostReplyTimeoutRef.current) window.clearTimeout(ghostReplyTimeoutRef.current);
+        ghostReplyTimeoutRef.current = window.setTimeout(() => {
+          ghostReplyTimeoutRef.current = null;
+          if (phaseRef.current === "playing" && !prefsRef.current.muteReactions) {
+            ghostReactionCountRef.current += 1;
+            triggerBubble("opp", reply);
+          }
+        }, 850 + Math.random() * 1000);
+      }
     }
   };
 
@@ -1803,6 +1855,35 @@ export function DuelTiuApp() {
       setState(nextState);
       stateRef.current = nextState;
 
+      // Probabilistic organic rematch invitation from ghost rival after tight / narrow duels
+      setRematchPromptText(null);
+      if (mode === "bot" && !forfeited && !oppForfeited) {
+        setRematchState("idle");
+        rematchStateRef.current = "idle";
+        const profile =
+          ghostProfileRef.current ??
+          createGhostMatchProfile({ ghostId: opp.ghostId, elo: opp.elo });
+        ghostProfileRef.current = profile;
+        const invite = rollGhostRematchInvitation({
+          outcome,
+          playerScore,
+          oppScore,
+          playerPoints,
+          oppPoints,
+          profile,
+        });
+        if (invite.willInvite) {
+          ghostRematchTimeoutRef.current = window.setTimeout(() => {
+            ghostRematchTimeoutRef.current = null;
+            if (phaseRef.current !== "summary" || rematchStateRef.current !== "idle") return;
+            setRematchPromptText(invite.promptText);
+            setRematchState("opponent_requested");
+            rematchStateRef.current = "opponent_requested";
+            if (prefsRef.current.soundEnabled) playReactionSound();
+          }, invite.delayMs);
+        }
+      }
+
       // Single atomic Firestore transaction: profile + history + player_leaderboard + ghost_stats/history + instansi_stats
       const instansiUpdates: InstansiMatchDelta[] = [];
       if (ranked && !isSameInstansi) {
@@ -1927,15 +2008,43 @@ export function DuelTiuApp() {
         });
       }
 
-      // Organic bot reaction on reveal (bot mode only; live humans send real reactions)
+      // Contextual ghost reaction on reveal (capped & cooldown-protected; live humans send real reactions)
       if (
         matchModeRef.current === "bot" &&
         opponentRef.current &&
-        !prefsRef.current.muteReactions &&
-        Math.random() < 0.25
+        !prefsRef.current.muteReactions
       ) {
-        const msg = finalOpp.isCorrect ? "Mantap!" : "Susah 😅";
-        triggerBubble("opp", msg);
+        const opp = opponentRef.current;
+        const profile =
+          ghostProfileRef.current ??
+          createGhostMatchProfile({ ghostId: opp.ghostId, elo: opp.elo });
+        ghostProfileRef.current = profile;
+        const playerTotalPoints = updated.reduce((s, r) => s + r.playerPoints, 0);
+        const oppTotalPoints = updated.reduce((s, r) => s + r.oppPoints, 0);
+        const msg = pickGhostRevealReaction({
+          profile,
+          roundIdx: idx,
+          difficulty: matchDiffRef.current,
+          playerCorrect: isCorrect,
+          oppCorrect: finalOpp.isCorrect,
+          playerTimeMs: finalPlayer.timeMs,
+          oppTimeMs: finalOpp.timeMs,
+          playerTotalPoints,
+          oppTotalPoints,
+          reactionsSentCount: ghostReactionCountRef.current,
+          lastReactionRoundIdx: ghostLastReactionRoundRef.current,
+        });
+        if (msg) {
+          ghostReactionCountRef.current += 1;
+          ghostLastReactionRoundRef.current = idx;
+          const reactionDelay = prefsRef.current.fewerAnimations ? 150 : 350 + Math.random() * 380;
+          ghostReplyTimeoutRef.current = window.setTimeout(() => {
+            ghostReplyTimeoutRef.current = null;
+            if (phaseRef.current === "playing" && !prefsRef.current.muteReactions) {
+              triggerBubble("opp", msg);
+            }
+          }, reactionDelay);
+        }
       }
 
       revealTimeoutRef.current = window.setTimeout(() => {
@@ -1945,7 +2054,7 @@ export function DuelTiuApp() {
     [advanceAfterReveal, clearRoundTimers, triggerBubble]
   );
 
-  // Start independent countdown & either live opponent listener or bot timer
+  // Start independent countdown & either live opponent listener or live adaptive ghost timer
   const beginQuestion = useCallback(
     (idx: number, diff: DuelDifficulty, plan: PlannedOpponentAnswer[]) => {
       clearRoundTimers();
@@ -1982,14 +2091,45 @@ export function DuelTiuApp() {
           if (prefsRef.current.soundEnabled) playOpponentDoneSound();
         }
       } else {
-        const oppEntry = plan[idx];
+        let oppEntry: PlannedOpponentAnswer | undefined = plan[idx];
+        const currentQuestion = questionsRef.current[idx];
+        if (matchModeRef.current === "bot" && currentQuestion && opponentRef.current) {
+          const opp = opponentRef.current;
+          const profile =
+            ghostProfileRef.current ??
+            createGhostMatchProfile({ ghostId: opp.ghostId, elo: opp.elo });
+          ghostProfileRef.current = profile;
+
+          const liveResolved = resolveGhostRoundAnswer({
+            profile,
+            question: {
+              topic: currentQuestion.topic,
+              prompt: currentQuestion.prompt,
+              subPrompt: currentQuestion.subPrompt,
+              hasTable: Boolean(currentQuestion.table),
+              hasFigural: Boolean(currentQuestion.figuralStimulus),
+              options: currentQuestion.options,
+              correctKey: currentQuestion.correctKey,
+            },
+            roundIdx: idx,
+            difficulty: diff,
+            liveRecords: recordsRef.current,
+          });
+          oppEntry = liveResolved;
+          const syncedPlan = [...oppPlanRef.current];
+          syncedPlan[idx] = liveResolved;
+          oppPlanRef.current = syncedPlan;
+          setOppPlan(syncedPlan);
+        }
+
         if (oppEntry) {
-          const fireAt = Math.min(limitMs - 250, Math.max(1200, oppEntry.responseTimeMs));
+          const resolvedEntry = oppEntry;
+          const fireAt = Math.min(limitMs - 250, Math.max(1200, resolvedEntry.responseTimeMs));
           oppTimeoutRef.current = window.setTimeout(() => {
             if (roundStageRef.current !== "active") return;
             const resolvedOpp: OppPickState = {
-              chosenKey: oppEntry.chosenKey,
-              isCorrect: oppEntry.isCorrect,
+              chosenKey: resolvedEntry.chosenKey,
+              isCorrect: resolvedEntry.isCorrect,
               timeMs: fireAt,
             };
             setOppPick(resolvedOpp);
@@ -2362,8 +2502,10 @@ export function DuelTiuApp() {
         if (myReady && !oppReady) {
           setRematchState("requested");
         } else if (!myReady && oppReady) {
+          setRematchPromptText(null);
           setRematchState("opponent_requested");
         } else {
+          setRematchPromptText(null);
           setRematchState("idle");
         }
       }
@@ -2397,9 +2539,14 @@ export function DuelTiuApp() {
     enterLiveRoomRef.current = enterLiveRoom;
   }, [enterLiveRoom]);
 
-  // Launch realistic Elo-matched opponent from the active 20–45 Ghost Player pool
+  // Launch Elo-matched opponent from active 16–97 Ghost Player pool (or wake an offline ghost at 6–8s)
   const launchBotFallbackMatch = useCallback(
-    (diff: DuelDifficulty, top: DuelTopicFilter, overrideOwnInstansi?: boolean) => {
+    (
+      diff: DuelDifficulty,
+      top: DuelTopicFilter,
+      overrideOwnInstansi?: boolean,
+      maxEloDiff?: number
+    ) => {
       cleanupAllRealtime();
       finalizedMatchRef.current = false;
 
@@ -2407,18 +2554,24 @@ export function DuelTiuApp() {
       const isOwn =
         overrideOwnInstansi !== undefined ? overrideOwnInstansi : challengeOwnInstansiRef.current;
       const targetCode = isOwn ? cur.instansiCode : null;
+      const mergedGhostStats = getMergedGhostStatsMap(ghostCloudStatsRef.current);
       const rival = pickActiveGhostOpponent({
         playerInstansiCode: cur.instansiCode,
         playerElo: cur.elo,
         targetInstansiCode: targetCode,
-        liveGhostStats: ghostCloudStatsRef.current,
+        liveGhostStats: mergedGhostStats,
+        maxEloDiff,
       });
+      // Immediately reflect any woken offline ghost in the active online counter
+      setOnlineTickMs(Date.now());
       const qList = generateDuelQuestions(top, diff, MATCH_LENGTH);
-      const plan = planOpponentAnswers({
-        opponentElo: rival.elo,
-        difficulty: diff,
-        questions: qList,
+      const emptyPlan: PlannedOpponentAnswer[] = [];
+      ghostProfileRef.current = createGhostMatchProfile({
+        ghostId: rival.ghostId,
+        elo: rival.elo,
       });
+      ghostReactionCountRef.current = 0;
+      ghostLastReactionRoundRef.current = -1;
 
       const oppSnapshot = {
         ghostId: rival.ghostId,
@@ -2440,13 +2593,15 @@ export function DuelTiuApp() {
       opponentRef.current = oppSnapshot;
       setQuestions(qList);
       questionsRef.current = qList;
-      setOppPlan(plan);
-      oppPlanRef.current = plan;
+      setOppPlan(emptyPlan);
+      oppPlanRef.current = emptyPlan;
       setRecords([]);
       recordsRef.current = [];
       setLastMatchSummary(null);
       setOpponentForfeited(false);
       setRematchState("idle");
+      rematchStateRef.current = "idle";
+      setRematchPromptText(null);
       setPlayerBubble(null);
       setOppBubble(null);
       matchStreakRef.current = 0;
@@ -2460,7 +2615,7 @@ export function DuelTiuApp() {
         if (phaseRef.current !== "matching") return;
         setPhase("playing");
         phaseRef.current = "playing";
-        beginQuestionRef.current?.(0, diff, plan);
+        beginQuestionRef.current?.(0, diff, emptyPlan);
       }, delay);
     },
     [cleanupAllRealtime]
@@ -2508,10 +2663,13 @@ export function DuelTiuApp() {
         elo: cur.elo,
       };
 
-      const activeGhostCount = getActiveGhostIds().size;
-      const fallbackDelayMs = rollProgressiveGhostFallbackDelayMs(activeGhostCount);
-      const stage2DelayMs =
-        fallbackDelayMs > 3600 ? Math.min(4000, fallbackDelayMs - 1200) : null;
+      const ghostPlan = planMatchmakingGhostFallback({
+        playerInstansiCode: cur.instansiCode,
+        playerElo: cur.elo,
+        targetInstansiCode: targetCode,
+        liveGhostStats: getMergedGhostStatsMap(ghostCloudStatsRef.current),
+      });
+      const { fallbackDelayMs, stage2DelayMs, maxEloDiff } = ghostPlan;
 
       void startRankedQueueSearch({
         player: me,
@@ -2530,7 +2688,7 @@ export function DuelTiuApp() {
             return;
           }
 
-          // Mode duel internal (instansi sendiri): scan ulang Elo melebar lalu fallback ghost di 3–8s
+          // Mode duel internal (instansi sendiri): scan ulang Elo melebar lalu fallback ghost aktif / wake offline 6–8s
           if (targetCode) {
             if (stage2DelayMs !== null) {
               searchStage2Ref.current = window.setTimeout(() => {
@@ -2551,7 +2709,7 @@ export function DuelTiuApp() {
 
             searchFallbackRef.current = window.setTimeout(() => {
               if (phaseRef.current !== "searching") return;
-              launchBotFallbackMatch(diff, top, true);
+              launchBotFallbackMatch(diff, top, true, maxEloDiff);
             }, fallbackDelayMs);
             return;
           }
@@ -2564,7 +2722,7 @@ export function DuelTiuApp() {
             enterLiveRoom(roomId, "host");
           });
 
-          // Stage 2: Widen Elo tolerance to ±350 and re-scan human queue before fallback
+          // Stage 2: Widen Elo tolerance and re-scan human queue before ghost fallback / wake-up
           if (stage2DelayMs !== null) {
             searchStage2Ref.current = window.setTimeout(() => {
               if (phaseRef.current !== "searching") return;
@@ -2585,17 +2743,17 @@ export function DuelTiuApp() {
             }, stage2DelayMs);
           }
 
-          // Stage 3 (progressive 3s..7s probability, 100% guaranteed at 8s): Seamless active ghost match
+          // Stage 3: Match Elo-fitting active ghost (3–8s) or wake an offline ghost at 6–8s
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
-            launchBotFallbackMatch(diff, top, false);
+            launchBotFallbackMatch(diff, top, false, maxEloDiff);
           }, fallbackDelayMs);
         })
         .catch(() => {
-          // Graceful offline degradation to active ghost match
+          // Graceful offline degradation to ghost match
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
-            launchBotFallbackMatch(diff, top, isOwn);
+            launchBotFallbackMatch(diff, top, isOwn, maxEloDiff);
           }, 1500);
         });
     },
@@ -2744,44 +2902,76 @@ export function DuelTiuApp() {
       return;
     }
 
-    // Instant unranked rematch against the same bot rival
-    clearRoundTimers();
-    clearSearchTimers();
-    finalizedMatchRef.current = false;
+    // Organic unranked rematch against the same ghost rival
+    if (rematchState === "requested" || rematchState === "starting") return;
 
-    const qList = generateDuelQuestions(matchTopic, matchDifficulty, MATCH_LENGTH);
-    const plan = planOpponentAnswers({
-      opponentElo: opponent.elo,
-      difficulty: matchDifficulty,
-      questions: qList,
-    });
+    const launchGhostRematchNow = () => {
+      clearRoundTimers();
+      clearSearchTimers();
+      finalizedMatchRef.current = false;
 
-    setIsRankedMatch(false);
-    isRankedRef.current = false;
-    setMatchMode("bot");
-    matchModeRef.current = "bot";
-    setQuestions(qList);
-    questionsRef.current = qList;
-    setOppPlan(plan);
-    oppPlanRef.current = plan;
-    setRecords([]);
-    recordsRef.current = [];
-    setLastMatchSummary(null);
-    setOpponentForfeited(false);
-    setPlayerBubble(null);
-    setOppBubble(null);
-    matchStreakRef.current = 0;
-    setPhase("matching");
-    phaseRef.current = "matching";
-    if (prefsRef.current.soundEnabled) playMatchFoundSound();
+      const qList = generateDuelQuestions(matchTopic, matchDifficulty, MATCH_LENGTH);
+      const emptyPlan: PlannedOpponentAnswer[] = [];
+      ghostProfileRef.current = createGhostMatchProfile({
+        ghostId: opponent.ghostId,
+        elo: opponent.elo,
+      });
+      ghostReactionCountRef.current = 0;
+      ghostLastReactionRoundRef.current = -1;
 
-    const delay = state.prefs.fewerAnimations ? 350 : 950;
-    matchingTimeoutRef.current = window.setTimeout(() => {
-      if (phaseRef.current !== "matching") return;
-      setPhase("playing");
-      phaseRef.current = "playing";
-      beginQuestionRef.current?.(0, matchDifficulty, plan);
-    }, delay);
+      setIsRankedMatch(false);
+      isRankedRef.current = false;
+      setMatchMode("bot");
+      matchModeRef.current = "bot";
+      setQuestions(qList);
+      questionsRef.current = qList;
+      setOppPlan(emptyPlan);
+      oppPlanRef.current = emptyPlan;
+      setRecords([]);
+      recordsRef.current = [];
+      setLastMatchSummary(null);
+      setOpponentForfeited(false);
+      setRematchState("idle");
+      rematchStateRef.current = "idle";
+      setRematchPromptText(null);
+      setPlayerBubble(null);
+      setOppBubble(null);
+      matchStreakRef.current = 0;
+      setPhase("matching");
+      phaseRef.current = "matching";
+      if (prefsRef.current.soundEnabled) playMatchFoundSound();
+
+      const delay = state.prefs.fewerAnimations ? 350 : 950;
+      matchingTimeoutRef.current = window.setTimeout(() => {
+        if (phaseRef.current !== "matching") return;
+        setPhase("playing");
+        phaseRef.current = "playing";
+        beginQuestionRef.current?.(0, matchDifficulty, emptyPlan);
+      }, delay);
+    };
+
+    if (rematchState === "opponent_requested") {
+      setRematchState("starting");
+      rematchStateRef.current = "starting";
+      launchGhostRematchNow();
+      return;
+    }
+
+    // Player initiated rematch first -> natural human-like accept delay (0.9s–2.2s)
+    if (ghostRematchTimeoutRef.current) {
+      window.clearTimeout(ghostRematchTimeoutRef.current);
+      ghostRematchTimeoutRef.current = null;
+    }
+    setRematchState("requested");
+    rematchStateRef.current = "requested";
+    const acceptDelayMs = state.prefs.fewerAnimations ? 500 : rollGhostRematchAcceptDelayMs();
+    ghostRematchTimeoutRef.current = window.setTimeout(() => {
+      ghostRematchTimeoutRef.current = null;
+      if (phaseRef.current !== "summary") return;
+      setRematchState("starting");
+      rematchStateRef.current = "starting";
+      launchGhostRematchNow();
+    }, acceptDelayMs);
   }, [
     clearRoundTimers,
     clearSearchTimers,
@@ -2839,18 +3029,23 @@ export function DuelTiuApp() {
     return [...INSTANSI_LIST]
       .map((item, idx) => {
         const entry = state.instansiRatings[item.code];
-        const baseElo = entry ? entry.elo : item.baseElo;
+        const liveDelta = liveGhostSimSnapshot.instansiDeltas[item.code];
+        const baseElo = Math.max(
+          1000,
+          Math.min(3000, (entry ? entry.elo : item.baseElo) + (liveDelta?.elo ?? 0))
+        );
         const elo = baseElo + (rankPeriod === "musim" ? 0 : ((idx % 5) - 2) * 3 + periodOffset);
-        const matches = Math.max(1, Math.round((entry?.matches ?? 300) * periodMult));
+        const totalMatches = (entry?.matches ?? 300) + (liveDelta?.matches ?? 0);
+        const matches = Math.max(1, Math.round(totalMatches * periodMult));
+        const totalCorrect = (entry?.correctAnswers ?? 0) + (liveDelta?.correctAnswers ?? 0);
+        const totalQuestions = (entry?.totalQuestions ?? 0) + (liveDelta?.totalQuestions ?? 0);
         const acc =
-          entry && entry.totalQuestions > 0
-            ? Math.round((entry.correctAnswers / entry.totalQuestions) * 100)
-            : 60;
+          totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 60;
         return { ...item, elo, matches, acc };
       })
       .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
-  }, [state.instansiRatings, rankPeriod]);
+  }, [state.instansiRatings, rankPeriod, liveGhostSimSnapshot]);
 
   const playerInstansiRank = useMemo(
     () => rankedInstansi.find((r) => r.code === state.instansiCode) ?? rankedInstansi[0],
@@ -2861,10 +3056,11 @@ export function DuelTiuApp() {
 
   const rankedIndividuals = useMemo(() => {
     const byId = new Map<string, IndividualRankEntry>();
-    for (const s of getGhostLeaderboardBaseline()) {
-      byId.set(s.playerId, s);
-    }
-    for (const g of Object.values(ghostCloudStats)) {
+    const mergedGhosts = getMergedGhostStatsMap(
+      ghostCloudStats,
+      liveGhostEpoch * LIVE_GHOST_DUEL_INTERVAL_MS
+    );
+    for (const g of Object.values(mergedGhosts)) {
       byId.set(g.playerId, g);
     }
     for (const c of Object.values(indivCloudEntries)) {
@@ -2908,6 +3104,7 @@ export function DuelTiuApp() {
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
   }, [
     ghostCloudStats,
+    liveGhostEpoch,
     indivCloudEntries,
     activePlayerId,
     state.nickname,
@@ -2939,15 +3136,18 @@ export function DuelTiuApp() {
       return state.history;
     }
     if (isGhostPlayerId(selectedPlayerProfile.playerId)) {
-      const seedItems = getGhostSeedHistoryItems(selectedPlayerProfile.playerId);
+      const epochMs = liveGhostEpoch * LIVE_GHOST_DUEL_INTERVAL_MS;
+      const seedItems = getGhostSeedHistoryItems(selectedPlayerProfile.playerId, epochMs);
+      const liveSimItems = getLiveGhostHistoryItems(selectedPlayerProfile.playerId, epochMs);
       const cloudItems = ghostHistoryCache[selectedPlayerProfile.playerId] ?? [];
       const mergedMap = new Map<string, MatchHistoryItem>();
       for (const item of seedItems) mergedMap.set(item.id, item);
+      for (const item of liveSimItems) mergedMap.set(item.id, item);
       for (const item of cloudItems) mergedMap.set(item.id, item);
       return Array.from(mergedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
     }
     return null;
-  }, [selectedPlayerProfile, state.history, ghostHistoryCache]);
+  }, [selectedPlayerProfile, state.history, ghostHistoryCache, liveGhostEpoch]);
 
   const filteredIndividuals = useMemo(() => {
     const q = indivSearch.trim().toLowerCase();
@@ -3137,6 +3337,9 @@ export function DuelTiuApp() {
             <h1 className="mt-4 text-2xl font-black tracking-tight text-[#fffdf8]">
               Duel TIU
             </h1>
+            <p className="mt-1 text-xs font-light tracking-wide text-[#dce5ff]/70">
+              dari lesinaja.id
+            </p>
           </div>
 
           {pendingRoomCode && (
@@ -5369,6 +5572,15 @@ export function DuelTiuApp() {
 
             {/* 2-Row Action Buttons (matching Photo 2) */}
             <div className="space-y-2.5">
+              {rematchState === "opponent_requested" && opponent && (
+                <div className="flex items-center justify-center gap-2 rounded-xl border border-[#d6ff43]/45 bg-[#d6ff43]/10 px-4 py-2 text-center text-xs font-semibold text-[#eaff9b] transition-opacity duration-200">
+                  <Swords className="h-3.5 w-3.5 shrink-0 text-[#d6ff43]" />
+                  <span>
+                    <strong className="font-bold text-[#fffdf8]">{opponent.nickname}</strong>{" "}
+                    {rematchPromptText ?? "mengajak tanding ulang!"}
+                  </span>
+                </div>
+              )}
               <div className="grid gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
@@ -5960,12 +6172,12 @@ export function DuelTiuApp() {
                 Nama panggilan
               </p>
               {editingNickname ? (
-                <div className="mt-2 flex gap-2">
+                <div className="mt-2 flex w-full items-center gap-2">
                   <input
                     value={nicknameDraft}
                     onChange={(e) => setNicknameDraft(e.target.value)}
                     maxLength={24}
-                    className="flex-1 rounded-xl border border-[#243980] bg-[#101b42] px-3 py-2 text-sm text-[#fffdf8] focus:border-[#d6ff43] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-xl border border-[#243980] bg-[#101b42] px-3 py-2 text-sm text-[#fffdf8] focus:border-[#d6ff43] focus:outline-none"
                     autoFocus
                     onKeyDown={(e) => {
                       if (e.key === "Enter") handleSaveNickname();
@@ -5974,21 +6186,23 @@ export function DuelTiuApp() {
                   <button
                     type="button"
                     onClick={handleSaveNickname}
-                    className="rounded-xl bg-[#d6ff43] px-4 py-2 text-xs font-black text-[#09112b] cursor-pointer"
+                    className="shrink-0 whitespace-nowrap rounded-xl bg-[#d6ff43] px-3.5 py-2 text-xs font-black text-[#09112b] cursor-pointer"
                   >
                     Simpan
                   </button>
                 </div>
               ) : (
-                <div className="mt-1 flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#fffdf8]">{state.nickname}</span>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-sm font-bold text-[#fffdf8]">
+                    {state.nickname}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setNicknameDraft(state.nickname);
                       setEditingNickname(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#162456] px-2.5 py-1 text-xs font-semibold text-[#d6ff43] cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#162456] px-2.5 py-1 text-xs font-semibold text-[#d6ff43] cursor-pointer"
                   >
                     <Pencil className="h-3 w-3" />
                     Ubah
