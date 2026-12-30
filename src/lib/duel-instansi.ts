@@ -166,6 +166,17 @@ export interface HeadToHeadRecord {
   draws: number;
 }
 
+export function getRivalKey(params: {
+  ghostId?: string;
+  nickname: string;
+  instansiCode: string;
+}): string {
+  if (params.ghostId && params.ghostId.trim()) {
+    return params.ghostId.trim();
+  }
+  return `r:${params.instansiCode}:${params.nickname.trim().toLowerCase()}`;
+}
+
 export interface MatchHistoryItem {
   id: string;
   timestamp: number;
@@ -222,6 +233,7 @@ export interface DuelState {
   bestStreak: number;
   instansiRatings: Record<string, InstansiRatingEntry>;
   headToHead: Record<string, HeadToHeadRecord>;
+  rivalH2H?: Record<string, HeadToHeadRecord>;
   achievements: string[];
   history: MatchHistoryItem[];
   daily: DailyChallengeProgress;
@@ -360,6 +372,7 @@ export function createDefaultDuelState(): DuelState {
     bestStreak: 0,
     instansiRatings: createDefaultInstansiRatings(),
     headToHead: {},
+    rivalH2H: {},
     achievements: [],
     history: [],
     daily: createDefaultDaily(),
@@ -458,6 +471,8 @@ export function readDuelState(): DuelState {
       instansiRatings: ratings,
       headToHead:
         parsed.headToHead && typeof parsed.headToHead === "object" ? parsed.headToHead : {},
+      rivalH2H:
+        parsed.rivalH2H && typeof parsed.rivalH2H === "object" ? parsed.rivalH2H : {},
       achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
       history: Array.isArray(parsed.history) ? parsed.history.slice(0, 25) : [],
       daily:

@@ -1023,10 +1023,18 @@ export interface LiveGhostSimSnapshot {
   players: GhostStatsEntry[];
   playersById: Record<string, GhostStatsEntry>;
   ghostDeltas: Record<string, LiveGhostDelta>;
+  prevGhostDeltas: Record<string, LiveGhostDelta>;
   instansiRatings: Record<string, GhostInstansiDerivedEntry>;
   instansiDeltas: Record<string, LiveInstansiDelta>;
+  prevInstansiDeltas: Record<string, LiveInstansiDelta>;
   liveHistoryByGhostId: Record<string, MatchHistoryItem[]>;
   totalLiveMatches: number;
+}
+
+interface EpochDeltaCheckpoint {
+  epochIndex: number;
+  ghostDeltas: Record<string, LiveGhostDelta>;
+  instansiDeltas: Record<string, LiveInstansiDelta>;
 }
 
 interface LiveGhostSimInternalState {
@@ -1036,6 +1044,7 @@ interface LiveGhostSimInternalState {
   instansiRatings: Record<string, GhostInstansiDerivedEntry>;
   instansiDeltas: Record<string, LiveInstansiDelta>;
   liveHistoryByGhostId: Record<string, MatchHistoryItem[]>;
+  recentCheckpoints: EpochDeltaCheckpoint[];
   totalLiveMatches: number;
   cachedSnapshot: LiveGhostSimSnapshot | null;
 }
@@ -1045,6 +1054,24 @@ const GHOST_SKILL_BY_ID: Record<string, number> = Object.fromEntries(
 );
 
 let liveSimState: LiveGhostSimInternalState | null = null;
+
+function cloneGhostDeltas(src: Record<string, LiveGhostDelta>): Record<string, LiveGhostDelta> {
+  const out: Record<string, LiveGhostDelta> = {};
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = { ...v };
+  }
+  return out;
+}
+
+function cloneInstansiDeltas(
+  src: Record<string, LiveInstansiDelta>
+): Record<string, LiveInstansiDelta> {
+  const out: Record<string, LiveInstansiDelta> = {};
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = { ...v };
+  }
+  return out;
+}
 
 function createInitialLiveSimState(startEpoch: number): LiveGhostSimInternalState {
   const base = getGhostLedger();
@@ -1086,6 +1113,13 @@ function createInitialLiveSimState(startEpoch: number): LiveGhostSimInternalStat
     instansiRatings,
     instansiDeltas,
     liveHistoryByGhostId,
+    recentCheckpoints: [
+      {
+        epochIndex: startEpoch,
+        ghostDeltas: cloneGhostDeltas(ghostDeltas),
+        instansiDeltas: cloneInstansiDeltas(instansiDeltas),
+      },
+    ],
     totalLiveMatches: 0,
     cachedSnapshot: null,
   };
@@ -1098,6 +1132,14 @@ function advanceLiveGhostEpoch(state: LiveGhostSimInternalState, epochIndex: num
   const activeIds = Array.from(getActiveGhostIds(epochMs));
   if (activeIds.length < 2) {
     state.lastEpoch = epochIndex;
+    state.recentCheckpoints.push({
+      epochIndex,
+      ghostDeltas: cloneGhostDeltas(state.ghostDeltas),
+      instansiDeltas: cloneInstansiDeltas(state.instansiDeltas),
+    });
+    if (state.recentCheckpoints.length > 5) {
+      state.recentCheckpoints.shift();
+    }
     state.cachedSnapshot = null;
     return;
   }
@@ -1331,12 +1373,21 @@ function advanceLiveGhostEpoch(state: LiveGhostSimInternalState, epochIndex: num
   }
 
   state.lastEpoch = epochIndex;
+  state.recentCheckpoints.push({
+    epochIndex,
+    ghostDeltas: cloneGhostDeltas(state.ghostDeltas),
+    instansiDeltas: cloneInstansiDeltas(state.instansiDeltas),
+  });
+  if (state.recentCheckpoints.length > 5) {
+    state.recentCheckpoints.shift();
+  }
   state.cachedSnapshot = null;
 }
 
 /**
  * Advances and returns the live 2-minute ghost-vs-ghost duel snapshot up to `nowMs`.
- * Both individual ghost stats and instansi stats reflect all simulated 2-minute duels.
+ * Both individual ghost stats and instansi stats reflect all simulated 2-minute duels,
+ * alongside a rolling ~6–8 minute prior checkpoint for live rank ▲/▼ indicators.
  */
 export function getLiveGhostSimSnapshot(nowMs = Date.now()): LiveGhostSimSnapshot {
   const targetEpoch = Math.floor(nowMs / LIVE_GHOST_DUEL_INTERVAL_MS);
@@ -1361,13 +1412,16 @@ export function getLiveGhostSimSnapshot(nowMs = Date.now()): LiveGhostSimSnapsho
     const players = GHOST_ROSTER.map((g) => ({ ...liveSimState!.playersById[g.ghostId] })).sort(
       (a, b) => b.elo - a.elo || b.wins - a.wins || a.nickname.localeCompare(b.nickname)
     );
+    const prevCheckpoint = liveSimState.recentCheckpoints[0];
     liveSimState.cachedSnapshot = {
       epochIndex: liveSimState.lastEpoch,
       players,
       playersById: liveSimState.playersById,
       ghostDeltas: liveSimState.ghostDeltas,
+      prevGhostDeltas: prevCheckpoint?.ghostDeltas ?? liveSimState.ghostDeltas,
       instansiRatings: liveSimState.instansiRatings,
       instansiDeltas: liveSimState.instansiDeltas,
+      prevInstansiDeltas: prevCheckpoint?.instansiDeltas ?? liveSimState.instansiDeltas,
       liveHistoryByGhostId: liveSimState.liveHistoryByGhostId,
       totalLiveMatches: liveSimState.totalLiveMatches,
     };

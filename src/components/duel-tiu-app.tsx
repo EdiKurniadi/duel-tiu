@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
   Flame,
   Gauge,
   GitBranch,
@@ -66,6 +68,7 @@ import {
   generateRandomUsername,
   getInstansi,
   getRatingTier,
+  getRivalKey,
   getTimeUntilMidnightText,
   getTodayKey,
   getWeekKey,
@@ -102,6 +105,7 @@ import {
   rollGhostRematchInvitation,
   type GhostMatchProfile,
 } from "@/lib/ghost-behavior";
+import { generateDuelResultCardBlob } from "@/lib/share-result-card";
 import {
   DUEL_TIME_LIMIT_SEC,
   DUEL_TOPICS,
@@ -247,6 +251,38 @@ const TOPIC_ICON_MAP: Record<DuelTopicFilter, typeof Shuffle> = {
 
 function formatSigned(val: number): string {
   return val > 0 ? `+${val}` : String(val);
+}
+
+function formatRivalScore(rec: { wins: number; losses: number; draws: number }): string {
+  return `${rec.wins}M – ${rec.losses}K${rec.draws > 0 ? ` – ${rec.draws}S` : ""}`;
+}
+
+function renderRankTrend(rankDelta: number, compact = false) {
+  if (rankDelta > 0) {
+    return (
+      <span
+        aria-label={`Naik ${rankDelta} peringkat`}
+        className={`inline-flex shrink-0 items-center font-bold text-[#5fd38a] tabular-nums ${
+          compact ? "text-[10px]" : "text-[11px]"
+        }`}
+      >
+        ▲{rankDelta}
+      </span>
+    );
+  }
+  if (rankDelta < 0) {
+    return (
+      <span
+        aria-label={`Turun ${Math.abs(rankDelta)} peringkat`}
+        className={`inline-flex shrink-0 items-center font-bold text-[#ff8b80] tabular-nums ${
+          compact ? "text-[10px]" : "text-[11px]"
+        }`}
+      >
+        ▼{Math.abs(rankDelta)}
+      </span>
+    );
+  }
+  return null;
 }
 
 const DuelTimerBar = memo(function DuelTimerBar({
@@ -581,6 +617,11 @@ export function DuelTiuApp() {
   const [records, setRecords] = useState<ActiveAnswerRecord[]>([]);
   const [lastMatchSummary, setLastMatchSummary] = useState<MatchHistoryItem | null>(null);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareCardUrl, setShareCardUrl] = useState<string | null>(null);
+  const [shareCardBlob, setShareCardBlob] = useState<Blob | null>(null);
+  const [shareCardLoading, setShareCardLoading] = useState(false);
+  const [shareCardFeedback, setShareCardFeedback] = useState<string | null>(null);
   const [showReview, setShowReview] = useState(true);
   const [expandedReviewIdx, setExpandedReviewIdx] = useState<number | null>(null);
 
@@ -1813,6 +1854,19 @@ export function DuelTiuApp() {
         draws: h2hEntry.draws + (outcome === "draw" ? 1 : 0),
       };
 
+      const rivalKey = getRivalKey({
+        ghostId: opp.ghostId,
+        nickname: opp.nickname,
+        instansiCode: opp.instansi.code,
+      });
+      const nextRivalH2H = { ...(curState.rivalH2H ?? {}) };
+      const rivalEntry = nextRivalH2H[rivalKey] ?? { wins: 0, losses: 0, draws: 0 };
+      nextRivalH2H[rivalKey] = {
+        wins: rivalEntry.wins + (outcome === "win" ? 1 : 0),
+        losses: rivalEntry.losses + (outcome === "loss" ? 1 : 0),
+        draws: rivalEntry.draws + (outcome === "draw" ? 1 : 0),
+      };
+
       const nextGames = curState.gamesPlayed + 1;
       const nextWins = curState.wins + (outcome === "win" ? 1 : 0);
       const nextBestStreak = Math.max(curState.bestStreak, nextStreak);
@@ -1846,6 +1900,7 @@ export function DuelTiuApp() {
         bestStreak: nextBestStreak,
         instansiRatings: nextRatings,
         headToHead: nextH2H,
+        rivalH2H: nextRivalH2H,
         achievements: Array.from(nextAchievements),
         history: [historyItem, ...curState.history.filter((h) => h.id !== historyItem.id)].slice(0, 50),
         daily,
@@ -3026,6 +3081,25 @@ export function DuelTiuApp() {
   const rankedInstansi = useMemo(() => {
     const periodOffset = rankPeriod === "minggu" ? -6 : rankPeriod === "alltime" ? 8 : 0;
     const periodMult = rankPeriod === "minggu" ? 0.28 : rankPeriod === "alltime" ? 3.2 : 1;
+
+    // Compute prior checkpoint ranking (~6–8m ago) to derive genuine ▲/▼ rank movement
+    const prevRanked = [...INSTANSI_LIST]
+      .map((item, idx) => {
+        const entry = state.instansiRatings[item.code];
+        const prevDelta = liveGhostSimSnapshot.prevInstansiDeltas[item.code];
+        const baseElo = Math.max(
+          1000,
+          Math.min(3000, (entry ? entry.elo : item.baseElo) + (prevDelta?.elo ?? 0))
+        );
+        const elo = baseElo + (rankPeriod === "musim" ? 0 : ((idx % 5) - 2) * 3 + periodOffset);
+        return { code: item.code, name: item.name, elo };
+      })
+      .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name));
+    const prevRankByCode: Record<string, number> = {};
+    prevRanked.forEach((p, idx) => {
+      prevRankByCode[p.code] = idx + 1;
+    });
+
     return [...INSTANSI_LIST]
       .map((item, idx) => {
         const entry = state.instansiRatings[item.code];
@@ -3044,7 +3118,11 @@ export function DuelTiuApp() {
         return { ...item, elo, matches, acc };
       })
       .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
-      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+      .map((item, idx) => {
+        const rank = idx + 1;
+        const prevRank = prevRankByCode[item.code] ?? rank;
+        return { ...item, rank, rankDelta: prevRank - rank };
+      });
   }, [state.instansiRatings, rankPeriod, liveGhostSimSnapshot]);
 
   const playerInstansiRank = useMemo(
@@ -3079,6 +3157,43 @@ export function DuelTiuApp() {
       bestStreak: state.bestStreak,
     });
 
+    // Compute prior checkpoint ranking (~6–8m ago) to derive live ▲/▼ rank movement
+    const prevScored = Array.from(byId.values())
+      .map((entry) => {
+        const curGhostDelta = liveGhostSimSnapshot.ghostDeltas[entry.playerId];
+        const prevGhostDelta = liveGhostSimSnapshot.prevGhostDeltas[entry.playerId];
+        const eloShift = curGhostDelta
+          ? (prevGhostDelta?.elo ?? 0) - curGhostDelta.elo
+          : 0;
+        const winsShift = curGhostDelta
+          ? (prevGhostDelta?.wins ?? 0) - curGhostDelta.wins
+          : 0;
+        const prevElo = Math.max(100, Math.min(4000, entry.elo + eloShift));
+        const prevWins = Math.max(0, entry.wins + winsShift);
+        const acc =
+          entry.totalQuestions > 0
+            ? Math.round((entry.correctAnswers / entry.totalQuestions) * 100)
+            : 0;
+        return {
+          playerId: entry.playerId,
+          nickname: entry.nickname,
+          elo: prevElo,
+          wins: prevWins,
+          acc,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.elo - a.elo ||
+          b.wins - a.wins ||
+          b.acc - a.acc ||
+          a.nickname.localeCompare(b.nickname)
+      );
+    const prevRankById: Record<string, number> = {};
+    prevScored.forEach((p, idx) => {
+      prevRankById[p.playerId] = idx + 1;
+    });
+
     return Array.from(byId.values())
       .map((entry) => {
         const instansi = getInstansi(entry.instansiCode);
@@ -3101,10 +3216,15 @@ export function DuelTiuApp() {
         };
       })
       .sort((a, b) => b.elo - a.elo || b.wins - a.wins || b.acc - a.acc || a.nickname.localeCompare(b.nickname))
-      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+      .map((item, idx) => {
+        const rank = idx + 1;
+        const prevRank = prevRankById[item.playerId] ?? rank;
+        return { ...item, rank, rankDelta: prevRank - rank };
+      });
   }, [
     ghostCloudStats,
     liveGhostEpoch,
+    liveGhostSimSnapshot,
     indivCloudEntries,
     activePlayerId,
     state.nickname,
@@ -3129,6 +3249,40 @@ export function DuelTiuApp() {
         : null,
     [rankedIndividuals, selectedPlayerProfileId]
   );
+
+  const currentRivalRecord = useMemo(() => {
+    if (!opponent) return null;
+    const key = getRivalKey({
+      ghostId: opponent.ghostId,
+      nickname: opponent.nickname,
+      instansiCode: opponent.instansi.code,
+    });
+    const direct = state.rivalH2H?.[key];
+    if (direct && direct.wins + direct.losses + direct.draws > 0) return direct;
+    // Fallback check against nickname+instansi key
+    const altKey = getRivalKey({
+      nickname: opponent.nickname,
+      instansiCode: opponent.instansi.code,
+    });
+    const alt = state.rivalH2H?.[altKey];
+    if (alt && alt.wins + alt.losses + alt.draws > 0) return alt;
+    return null;
+  }, [opponent, state.rivalH2H]);
+
+  const selectedProfileRivalRecord = useMemo(() => {
+    if (!selectedPlayerProfile || selectedPlayerProfile.isSelf) return null;
+    const ghostId = isGhostPlayerId(selectedPlayerProfile.playerId)
+      ? selectedPlayerProfile.playerId
+      : undefined;
+    const key = getRivalKey({
+      ghostId,
+      nickname: selectedPlayerProfile.nickname,
+      instansiCode: selectedPlayerProfile.instansiCode,
+    });
+    const direct = state.rivalH2H?.[key];
+    if (direct && direct.wins + direct.losses + direct.draws > 0) return direct;
+    return null;
+  }, [selectedPlayerProfile, state.rivalH2H]);
 
   const selectedProfileHistory = useMemo<MatchHistoryItem[] | null>(() => {
     if (!selectedPlayerProfile) return null;
@@ -3222,24 +3376,142 @@ export function DuelTiuApp() {
   const playerLivePoints = records.reduce((sum, r) => sum + r.playerPoints, 0);
   const oppLivePoints = records.reduce((sum, r) => sum + r.oppPoints, 0);
 
-  const handleShareResult = useCallback(async () => {
-    if (!lastMatchSummary || !opponent) return;
+  useEffect(() => {
+    return () => {
+      if (shareCardUrl) URL.revokeObjectURL(shareCardUrl);
+    };
+  }, [shareCardUrl]);
+
+  const buildShareResultText = useCallback(() => {
+    if (!lastMatchSummary || !opponent) return "";
     const verdict =
       lastMatchSummary.outcome === "win"
         ? "Menang"
         : lastMatchSummary.outcome === "loss"
         ? "Kalah"
         : "Seri";
-    const row = records.map((r) => (r.isCorrect ? "🟨" : "🟥")).join("");
-    const text = `Duel TIU Instansi — ${verdict}! (${lastMatchSummary.playerPoints} - ${lastMatchSummary.opponentPoints} poin)\n${playerInstansi.shortName} vs ${opponent.instansi.shortName}\n${row} (${lastMatchSummary.playerScore}/5 benar · ${formatSeconds(lastMatchSummary.playerTimeMs)})\nFormat: ${lastMatchSummary.difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"}`;
+    const row = records.map((r) => (r.isCorrect ? "🟩" : "🟥")).join("");
+    return `Duel TIU (lesinaja.id) — ${verdict}! (${lastMatchSummary.playerPoints} - ${lastMatchSummary.opponentPoints} poin)\n${state.nickname} (${playerInstansi.shortName}) vs ${opponent.nickname} (${opponent.instansi.shortName})\n${row} (${lastMatchSummary.playerScore}/5 benar · ${formatSeconds(lastMatchSummary.playerTimeMs)})\nFormat: ${lastMatchSummary.difficulty === "hots" ? "HOTS 90 dtk" : "Standard 45 dtk"}`;
+  }, [lastMatchSummary, opponent, playerInstansi.shortName, records, state.nickname]);
+
+  const handleCloseShareModal = useCallback(() => {
+    setShowShareModal(false);
+    setShareCardFeedback(null);
+  }, []);
+
+  const handleShareResult = useCallback(async () => {
+    if (!lastMatchSummary || !opponent) return;
+    setShowShareModal(true);
+    setShareCardLoading(true);
+    setShareCardFeedback(null);
+    setShareCardBlob(null);
+    setShareCardUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+
+    try {
+      const topicLabel =
+        DUEL_TOPICS.find((t) => t.id === lastMatchSummary.topic)?.label ??
+        lastMatchSummary.topic;
+      const blob = await generateDuelResultCardBlob({
+        outcome: lastMatchSummary.outcome,
+        forfeited: lastMatchSummary.forfeited,
+        opponentForfeited,
+        difficulty: lastMatchSummary.difficulty,
+        topicLabel,
+        isRanked: lastMatchSummary.isRanked,
+        playerName: state.nickname,
+        playerInstansi,
+        playerScore: lastMatchSummary.playerScore,
+        playerPoints: lastMatchSummary.playerPoints,
+        playerTimeMs: lastMatchSummary.playerTimeMs,
+        playerEloAfter: state.elo,
+        playerTierName: getRatingTier(state.elo).name,
+        eloDelta: lastMatchSummary.eloDelta,
+        instansiDelta: lastMatchSummary.instansiDelta,
+        opponentName: opponent.nickname,
+        opponentInstansi: opponent.instansi,
+        opponentScore: lastMatchSummary.opponentScore,
+        opponentPoints: lastMatchSummary.opponentPoints,
+        opponentTimeMs: lastMatchSummary.opponentTimeMs,
+        opponentElo: opponent.elo,
+        rounds: records.map((r) => ({
+          playerCorrect: r.isCorrect,
+          oppCorrect: r.oppCorrect,
+        })),
+        rivalRecord: currentRivalRecord,
+      });
+      const url = URL.createObjectURL(blob);
+      setShareCardBlob(blob);
+      setShareCardUrl(url);
+    } catch {
+      setShareCardFeedback("Gagal membuat kartu gambar. Kamu tetap bisa menyalin ringkasan teks.");
+    } finally {
+      setShareCardLoading(false);
+    }
+  }, [
+    currentRivalRecord,
+    lastMatchSummary,
+    opponent,
+    opponentForfeited,
+    playerInstansi,
+    records,
+    state.elo,
+    state.nickname,
+  ]);
+
+  const handleDownloadShareCard = useCallback(() => {
+    if (!shareCardUrl) return;
+    const a = document.createElement("a");
+    a.href = shareCardUrl;
+    a.download = `duel-tiu-lesinaja-${Date.now().toString(36)}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setShareCardFeedback("Kartu hasil duel disimpan! Siap dibagikan ke WA atau IG Story.");
+  }, [shareCardUrl]);
+
+  const handleNativeShareCard = useCallback(async () => {
+    if (!shareCardBlob) {
+      handleDownloadShareCard();
+      return;
+    }
+    const text = buildShareResultText();
+    const file = new File([shareCardBlob], "duel-tiu-lesinaja.png", { type: "image/png" });
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function" &&
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({
+          title: "Hasil Duel TIU · lesinaja.id",
+          text,
+          files: [file],
+        });
+        setShareCardFeedback("Berhasil dibagikan!");
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+      }
+    }
+    handleDownloadShareCard();
+  }, [buildShareResultText, handleDownloadShareCard, shareCardBlob]);
+
+  const handleCopyShareText = useCallback(async () => {
+    const text = buildShareResultText();
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
+      setShareCardFeedback("Ringkasan teks berhasil disalin!");
       setCopiedMsg("Hasil duel berhasil disalin!");
       window.setTimeout(() => setCopiedMsg(null), 2600);
     } catch {
-      setCopiedMsg("Tidak dapat menyalin otomatis.");
+      setShareCardFeedback("Tidak dapat menyalin otomatis.");
     }
-  }, [lastMatchSummary, opponent, playerInstansi.shortName, records]);
+  }, [buildShareResultText]);
   const tierInfo = getRatingTier(state.elo);
   const winRate =
     state.gamesPlayed > 0 ? `${Math.round((state.wins / state.gamesPlayed) * 100)}%` : "—";
@@ -3983,7 +4255,10 @@ export function DuelTiuApp() {
                                 {item.shortName}
                               </span>
                             </div>
-                            <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {renderRankTrend(item.rankDelta, true)}
+                              <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                            </span>
                           </button>
                         </li>
                       );
@@ -4007,8 +4282,11 @@ export function DuelTiuApp() {
                                 {playerInstansiRank.shortName}
                               </span>
                             </div>
-                            <span className="font-bold text-[#d6ff43] tabular-nums">
-                              {playerInstansiRank.elo}
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {renderRankTrend(playerInstansiRank.rankDelta, true)}
+                              <span className="font-bold text-[#d6ff43] tabular-nums">
+                                {playerInstansiRank.elo}
+                              </span>
                             </span>
                           </button>
                         </li>
@@ -4038,7 +4316,10 @@ export function DuelTiuApp() {
                               )}
                             </span>
                           </div>
-                          <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {renderRankTrend(item.rankDelta, true)}
+                            <span className="font-bold text-[#d6ff43] tabular-nums">{item.elo}</span>
+                          </span>
                         </button>
                       </li>
                     ))}
@@ -4061,8 +4342,11 @@ export function DuelTiuApp() {
                                 {playerIndivRank.nickname}
                               </span>
                             </div>
-                            <span className="font-bold text-[#d6ff43] tabular-nums">
-                              {playerIndivRank.elo}
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {renderRankTrend(playerIndivRank.rankDelta, true)}
+                              <span className="font-bold text-[#d6ff43] tabular-nums">
+                                {playerIndivRank.elo}
+                              </span>
                             </span>
                           </button>
                         </li>
@@ -4222,13 +4506,16 @@ export function DuelTiuApp() {
                       onClick={() => setSelectedInstansiDetail(item.code)}
                       className={`flex flex-col items-center rounded-2xl border p-5 text-center transition-transform hover:-translate-y-0.5 cursor-pointer ${accent}`}
                     >
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
-                          idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
-                        }`}
-                      >
-                        #{item.rank}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                            idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
+                          }`}
+                        >
+                          #{item.rank}
+                        </span>
+                        {renderRankTrend(item.rankDelta)}
+                      </div>
                       <div className="mt-3">
                         <InstansiBadge instansi={item} size="md" />
                       </div>
@@ -4320,9 +4607,12 @@ export function DuelTiuApp() {
                           </p>
                         </div>
                       </div>
-                      <span className="shrink-0 text-sm font-extrabold text-[#d6ff43] tabular-nums">
-                        {item.elo}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {renderRankTrend(item.rankDelta)}
+                        <span className="text-sm font-extrabold text-[#d6ff43] tabular-nums">
+                          {item.elo}
+                        </span>
+                      </div>
                     </div>
                   );
                 })}
@@ -4388,13 +4678,16 @@ export function DuelTiuApp() {
                           onClick={() => setSelectedPlayerProfileId(item.playerId)}
                           className={`flex flex-col items-center rounded-2xl border p-5 text-center transition-colors cursor-pointer ${accent}`}
                         >
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
-                              idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
-                            }`}
-                          >
-                            #{item.rank}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                                idx === 0 ? "bg-[#d6ff43] text-[#09112b]" : "bg-[#243980] text-[#dce5ff]"
+                              }`}
+                            >
+                              #{item.rank}
+                            </span>
+                            {renderRankTrend(item.rankDelta)}
+                          </div>
                           <div className="mt-3">
                             <InstansiBadge instansi={item.instansi} size="md" />
                           </div>
@@ -4513,9 +4806,12 @@ export function DuelTiuApp() {
                             </p>
                           </div>
                         </div>
-                        <span className="shrink-0 text-sm font-extrabold text-[#d6ff43] tabular-nums">
-                          {item.elo}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {renderRankTrend(item.rankDelta)}
+                          <span className="text-sm font-extrabold text-[#d6ff43] tabular-nums">
+                            {item.elo}
+                          </span>
+                        </div>
                       </button>
                     ))}
                     {filteredIndividuals.length === 0 && (
@@ -4956,7 +5252,14 @@ export function DuelTiuApp() {
               </div>
             </div>
 
-            <p className="mt-8 text-xs font-medium text-[#dce5ff]/60">
+            {currentRivalRecord && (
+              <p className="mt-6 text-xs font-semibold text-[#d6ff43]">
+                Pernah bertemu · Rekor lawan ini: {formatRivalScore(currentRivalRecord)}
+                {currentRivalRecord.losses > currentRivalRecord.wins ? " · Waktunya balas!" : ""}
+              </p>
+            )}
+
+            <p className={`${currentRivalRecord ? "mt-2" : "mt-8"} text-xs font-medium text-[#dce5ff]/60`}>
               {isRankedMatch
                 ? "Fair play aktif: jangan pindah tab saat soal berlangsung."
                 : "Pertandingan Unranked Live tidak mengubah Elo."}
@@ -5357,6 +5660,12 @@ export function DuelTiuApp() {
                     ? `${opponent.nickname} meninggalkan arena duel.`
                     : `Kamu menjawab benar ${lastMatchSummary.playerScore} dari ${records.length} · Total waktu ${formatSeconds(lastMatchSummary.playerTimeMs)}.`}
                 </p>
+                {currentRivalRecord &&
+                  currentRivalRecord.wins + currentRivalRecord.losses + currentRivalRecord.draws >= 2 && (
+                    <p className="mt-1 text-xs font-semibold text-[#d6ff43]/90 tabular-nums">
+                      Rekor lawan {opponent.nickname}: {formatRivalScore(currentRivalRecord)}
+                    </p>
+                  )}
               </div>
 
               <div className="flex w-full items-center justify-center gap-4 sm:w-auto sm:justify-end">
@@ -6341,6 +6650,12 @@ export function DuelTiuApp() {
                       {selectedPlayerProfile.tier.name}
                     </span>
                   </p>
+                  {selectedProfileRivalRecord && (
+                    <p className="mt-0.5 truncate text-xs font-semibold text-[#d6ff43]/90 tabular-nums">
+                      Rekormu lawan {selectedPlayerProfile.nickname}:{" "}
+                      {formatRivalScore(selectedProfileRivalRecord)}
+                    </p>
+                  )}
                 </div>
               </div>
               <button
@@ -6504,6 +6819,100 @@ export function DuelTiuApp() {
                   })}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === SHAREABLE DUEL RESULT CARD MODAL (WA / IG STORY) === */}
+      {showShareModal && lastMatchSummary && opponent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={handleCloseShareModal}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#243980] bg-[#101b42] shadow-2xl animate-fade-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#243980]/80 px-5 py-4">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-extrabold text-[#fffdf8]">
+                  Kartu Hasil Duel
+                </h3>
+                <p className="text-xs text-[#dce5ff]/65">
+                  Siap dibagikan ke WhatsApp Status atau IG Story
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseShareModal}
+                aria-label="Tutup kartu hasil duel"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#243980] bg-[#0b1536] text-[#dce5ff] transition-colors hover:border-[#d6ff43] hover:text-[#d6ff43] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              <div className="mx-auto flex aspect-[4/5] w-full max-w-[300px] items-center justify-center overflow-hidden rounded-2xl border border-[#243980] bg-[#08102a]">
+                {shareCardLoading ? (
+                  <div className="flex flex-col items-center gap-2 text-xs font-semibold text-[#dce5ff]/75">
+                    <Loader2 className="h-6 w-6 animate-spin text-[#d6ff43]" />
+                    <span>Menyiapkan kartu hasil...</span>
+                  </div>
+                ) : shareCardUrl ? (
+                  <img
+                    src={shareCardUrl}
+                    alt={`Kartu hasil Duel TIU ${state.nickname} vs ${opponent.nickname}`}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <p className="px-4 text-center text-xs text-[#dce5ff]/65">
+                    Pratinjau tidak tersedia. Gunakan salin teks di bawah.
+                  </p>
+                )}
+              </div>
+
+              {shareCardFeedback && (
+                <p className="mt-3 text-center text-xs font-semibold text-[#d6ff43]">
+                  {shareCardFeedback}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-[#243980]/80 bg-[#0b1536]/60 px-5 py-4">
+              <button
+                type="button"
+                disabled={shareCardLoading || !shareCardUrl}
+                onClick={() => {
+                  void handleNativeShareCard();
+                }}
+                className="btn-3d-lime flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#d6ff43] px-4 text-sm font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                <Share2 className="h-4 w-4" />
+                Bagikan ke WA / IG
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={shareCardLoading || !shareCardUrl}
+                  onClick={handleDownloadShareCard}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#243980] bg-[#101b42] px-3 text-xs font-bold text-[#fffdf8] transition-colors hover:border-[#d6ff43]/60 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#d6ff43]" />
+                  Unduh PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCopyShareText();
+                  }}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#243980] bg-[#101b42] px-3 text-xs font-bold text-[#fffdf8] transition-colors hover:border-[#d6ff43]/60 whitespace-nowrap cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[#d6ff43]" />
+                  Salin Teks
+                </button>
+              </div>
             </div>
           </div>
         </div>
