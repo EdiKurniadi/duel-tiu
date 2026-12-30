@@ -112,6 +112,7 @@ import {
   forfeitLiveRoom,
   joinLiveFriendRoom,
   normalizeFriendRoomCode,
+  registerGuestPlayerOnce,
   requestLiveRematch,
   rescanRankedQueueWide,
   sendLiveRoomReaction,
@@ -628,6 +629,13 @@ export function DuelTiuApp() {
       }
     } catch {
       // Ignore URL parse issues
+    }
+
+    if (loaded.hasOnboarded) {
+      void registerGuestPlayerOnce({
+        guestId: loaded.guestId,
+        instansiCode: loaded.instansiCode,
+      });
     }
   }, []);
 
@@ -2268,6 +2276,10 @@ export function DuelTiuApp() {
       instansiCode: onboardingInstansi,
     }));
     setNicknameDraft(finalName);
+    void registerGuestPlayerOnce({
+      guestId: stateRef.current.guestId,
+      instansiCode: onboardingInstansi,
+    });
     if (pendingRoomCode) {
       setShowFriendModal(true);
     }

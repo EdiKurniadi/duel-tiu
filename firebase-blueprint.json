@@ -489,6 +489,34 @@
         "instansiDelta",
         "createdAt"
       ]
+    },
+    "GuestPlayer": {
+      "title": "GuestPlayer",
+      "description": "Write-once zero-PII guest registration record for counting unique browser players without login.",
+      "type": "object",
+      "properties": {
+        "guestId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 3,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instansiCode": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "guestId",
+        "instansiCode",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -504,13 +532,17 @@
       "schema": { "$ref": "#/entities/InstansiStat" },
       "description": "Global real-time leaderboard statistics for the 23 SSCASN government institutions."
     },
+    "/guest_players/{guestId}": {
+      "schema": { "$ref": "#/entities/GuestPlayer" },
+      "description": "Write-once zero-PII guest registry (1 doc per guestId, client read/update/delete disabled)."
+    },
     "/players/{playerId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
-      "description": "Non-PII guest player profiles synced across sessions."
+      "description": "Disabled legacy cloud player profiles."
     },
     "/players/{playerId}/history/{matchId}": {
       "schema": { "$ref": "#/entities/PlayerMatchHistory" },
-      "description": "Per-player match history subcollection gated on parent player document existence."
+      "description": "Disabled legacy per-player match history subcollection."
     }
   }
 }

@@ -1142,3 +1142,62 @@ export async function commitMatchCompletion(params: {
     handleFirestoreError(error, OperationType.WRITE, "instansi_stats");
   }
 }
+
+// =========================================================================
+// 6. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 WRITE LIFETIME PER BROWSER)
+// =========================================================================
+
+const GUEST_LOGGED_STORAGE_KEY = "duel_tiu_guest_logged_v1";
+const guestLogInFlight = new Set<string>();
+
+export async function registerGuestPlayerOnce(params: {
+  guestId: string;
+  instansiCode: string;
+}): Promise<void> {
+  const cleanId = resolveArenaPlayerId(params.guestId);
+  const cleanInstansi = sanitizeInstansiCode(params.instansiCode);
+  if (cleanId.length < 3) return;
+
+  try {
+    if (
+      typeof window !== "undefined" &&
+      window.localStorage.getItem(GUEST_LOGGED_STORAGE_KEY) === cleanId
+    ) {
+      return;
+    }
+  } catch {
+    // Ignore localStorage read restrictions
+  }
+
+  if (guestLogInFlight.has(cleanId)) return;
+  guestLogInFlight.add(cleanId);
+
+  const markLogged = () => {
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(GUEST_LOGGED_STORAGE_KEY, cleanId);
+      }
+    } catch {
+      // Ignore localStorage write restrictions
+    }
+  };
+
+  try {
+    await setDoc(doc(db, "guest_players", cleanId), {
+      guestId: cleanId,
+      instansiCode: cleanInstansi,
+      createdAt: serverTimestamp(),
+    });
+    markLogged();
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? "";
+    // Write-once rule rejects updates if guestId doc already exists — mark as logged to skip future retries
+    if (code === "permission-denied") {
+      markLogged();
+      return;
+    }
+    // Best-effort counter: never disrupt gameplay on transient offline errors
+  } finally {
+    guestLogInFlight.delete(cleanId);
+  }
+}

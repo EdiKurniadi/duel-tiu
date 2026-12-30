@@ -154,6 +154,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGuestPlayer(data, guestId) {
+      return data.keys().hasAll(['guestId', 'instansiCode', 'createdAt'])
+        && data.keys().hasOnly(['guestId', 'instansiCode', 'createdAt'])
+        && data.guestId == guestId
+        && isValidId(data.guestId) && data.guestId.size() >= 3 && data.guestId.size() <= 64
+        && isValidInstansiCode(data.instansiCode)
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // STARTUP CONNECTION CHECK DOC
     // =========================================================================
@@ -425,7 +434,21 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. UNUSED CLOUD PROFILES (DISABLED — PROFILES & HISTORY STAY LOCAL)
+    // 4. LIGHTWEIGHT WRITE-ONCE GUEST REGISTRY (1 DOC PER GUEST ID, NO READS)
+    // =========================================================================
+
+    match /guest_players/{guestId} {
+      allow read: if false;
+
+      allow create: if isValidId(guestId)
+        && isValidGuestPlayer(incoming(), guestId)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 5. UNUSED CLOUD PROFILES (DISABLED — PROFILES & HISTORY STAY LOCAL)
     // =========================================================================
 
     match /players/{playerId} {

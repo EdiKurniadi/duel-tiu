@@ -16,3 +16,6 @@
 4. **Global Instansi Leaderboard (`instansi_stats/{instansiCode}`)**:
    - `list` is bounded to `resource.data.elo >= 1000 && request.query.limit <= 15` (supporting Top-5 Lobby fetches and 10-row paginated leaderboard pages).
    - `create`/`update` restrict single-match deltas to `elo` within `±25`, `matches` `+0..1`, `wins` `+0..1`, `correctAnswers` `+0..5`, and `totalQuestions` `+0..5`.
+5. **Write-Once Guest Registry (`guest_players/{guestId}`)**:
+   - Strictly write-once (`allow create` only; `allow read, update, delete: if false`) so clients can never scrape, enumerate, overwrite, or delete guest counts.
+   - Enforces strict schema (`hasAll` + `hasOnly` on `['guestId', 'instansiCode', 'createdAt']`), path binding (`data.guestId == guestId`, 3–64 alphanumeric/underscore/dash chars), valid `instansiCode`, and server timestamp (`createdAt == request.time`).
