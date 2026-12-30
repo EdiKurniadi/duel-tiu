@@ -608,6 +608,80 @@ const RIVAL_NAMES = [
   "Putri Amelia",
 ];
 
+const RIVAL_UNIQUE_USERNAMES = [
+  "kopisusu99",
+  "raka_kmnk",
+  "nadia.p",
+  "anakstan24",
+  "dika_07",
+  "mba_tiu",
+  "budi.santuy",
+  "farah_x",
+  "pejuangnip26",
+  "galih_w",
+  "revan98",
+  "salsa_ay",
+  "masbro_asn",
+  "tiu_hunter",
+  "rizky.id",
+  "vina2001",
+  "hendra_k",
+  "ayuu.l",
+  "dimas_pr",
+  "bang_fajar",
+  "nisa_z",
+  "bagas77",
+  "alif_dev",
+  "caca_m",
+  "koko.asn",
+  "tania_99",
+  "fahmi_skd",
+  "rere.tiu",
+  "wawan88",
+  "lala_casn",
+];
+
+const RIVAL_SHORT_NAMES = [
+  "Raka",
+  "dinda",
+  "Fajar",
+  "ayu",
+  "ilham",
+  "Tia",
+  "Bagas",
+  "salsa",
+  "Reza",
+  "putri",
+  "Bima",
+  "nisa",
+  "Yoga",
+  "farah",
+  "Arif",
+  "mila",
+  "Dani",
+  "cinta",
+  "Bayu",
+  "tari",
+];
+
+function pickGhostNickname(): string {
+  const roll = Math.random();
+  if (roll < 0.3) {
+    return generateRandomUsername();
+  }
+  if (roll < 0.6) {
+    return RIVAL_UNIQUE_USERNAMES[
+      Math.floor(Math.random() * RIVAL_UNIQUE_USERNAMES.length)
+    ];
+  }
+  if (roll < 0.8) {
+    return RIVAL_SHORT_NAMES[
+      Math.floor(Math.random() * RIVAL_SHORT_NAMES.length)
+    ];
+  }
+  return RIVAL_NAMES[Math.floor(Math.random() * RIVAL_NAMES.length)];
+}
+
 export interface SimulatedOpponent {
   nickname: string;
   instansi: Instansi;
@@ -633,7 +707,7 @@ export function createSimulatedOpponent(
           const candidates = INSTANSI_LIST.filter((i) => i.code !== playerInstansiCode);
           return candidates[Math.floor(Math.random() * candidates.length)] ?? INSTANSI_LIST[0];
         })();
-  const nickname = RIVAL_NAMES[Math.floor(Math.random() * RIVAL_NAMES.length)];
+  const nickname = pickGhostNickname();
   const offset = Math.round((Math.random() - 0.48) * 240);
   const elo = Math.max(900, Math.round(playerElo + offset));
   return { nickname, instansi, elo, isGhost: true };

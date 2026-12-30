@@ -182,7 +182,7 @@ const QUICK_REACTIONS = [
 ];
 const LOBBY_MAIN_TOPICS: DuelTopicFilter[] = [
   "campuran",
-  "hitung-cepat",
+  "perbandingan",
   "deret",
   "figural",
 ];
@@ -435,16 +435,15 @@ export function DuelTiuApp() {
   // Match setup
   const [difficulty, setDifficulty] = useState<DuelDifficulty>("standard");
   const [topic, setTopic] = useState<DuelTopicFilter>("campuran");
-  const [targetOppInstansi, setTargetOppInstansi] = useState<string | null>(null);
-  const targetOppInstansiRef = useRef<string | null>(null);
+  const [challengeOwnInstansi, setChallengeOwnInstansi] = useState(false);
+  const challengeOwnInstansiRef = useRef(false);
   useEffect(() => {
-    targetOppInstansiRef.current = targetOppInstansi;
-  }, [targetOppInstansi]);
+    challengeOwnInstansiRef.current = challengeOwnInstansi;
+  }, [challengeOwnInstansi]);
 
   // Modals
   const [showDisplayModal, setShowDisplayModal] = useState(false);
   const [showInstansiModal, setShowInstansiModal] = useState(false);
-  const [showOppInstansiModal, setShowOppInstansiModal] = useState(false);
   const [showFriendModal, setShowFriendModal] = useState(false);
   const [showAllTopicsModal, setShowAllTopicsModal] = useState(false);
   const [showHowToModal, setShowHowToModal] = useState(false);
@@ -453,8 +452,6 @@ export function DuelTiuApp() {
 
   const [instansiSearch, setInstansiSearch] = useState("");
   const [instansiGroupFilter, setInstansiGroupFilter] = useState<"Semua" | InstansiGroup>("Semua");
-  const [oppInstansiSearch, setOppInstansiSearch] = useState("");
-  const [oppInstansiGroup, setOppInstansiGroup] = useState<"Semua" | InstansiGroup>("Semua");
   const [rankSearch, setRankSearch] = useState("");
   const [rankGroupFilter, setRankGroupFilter] = useState<"Semua" | InstansiGroup>("Semua");
   const [editingNickname, setEditingNickname] = useState(false);
@@ -472,7 +469,6 @@ export function DuelTiuApp() {
   // Staged matchmaking & live room state
   const [matchMode, setMatchMode] = useState<MatchMode>("online");
   const [searchStage, setSearchStage] = useState<1 | 2>(1);
-  const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [opponentForfeited, setOpponentForfeited] = useState(false);
   const [rematchState, setRematchState] = useState<RematchState>("idle");
@@ -517,7 +513,6 @@ export function DuelTiuApp() {
   const matchingTimeoutRef = useRef<number | null>(null);
   const pBubbleTimeoutRef = useRef<number | null>(null);
   const oBubbleTimeoutRef = useRef<number | null>(null);
-  const searchTickRef = useRef<number | null>(null);
   const searchStage2Ref = useRef<number | null>(null);
   const searchFallbackRef = useRef<number | null>(null);
 
@@ -765,10 +760,6 @@ export function DuelTiuApp() {
   }, []);
 
   const clearSearchTimers = useCallback(() => {
-    if (searchTickRef.current) {
-      window.clearInterval(searchTickRef.current);
-      searchTickRef.current = null;
-    }
     if (searchStage2Ref.current) {
       window.clearTimeout(searchStage2Ref.current);
       searchStage2Ref.current = null;
@@ -1734,13 +1725,14 @@ export function DuelTiuApp() {
 
   // Launch realistic Elo-matched bot fallback seamlessly after online search window
   const launchBotFallbackMatch = useCallback(
-    (diff: DuelDifficulty, top: DuelTopicFilter, overrideTargetOpp?: string | null) => {
+    (diff: DuelDifficulty, top: DuelTopicFilter, overrideOwnInstansi?: boolean) => {
       cleanupAllRealtime();
       finalizedMatchRef.current = false;
 
       const cur = stateRef.current;
-      const targetCode =
-        overrideTargetOpp !== undefined ? overrideTargetOpp : targetOppInstansiRef.current;
+      const isOwn =
+        overrideOwnInstansi !== undefined ? overrideOwnInstansi : challengeOwnInstansiRef.current;
+      const targetCode = isOwn ? cur.instansiCode : null;
       const rival = createSimulatedOpponent(cur.instansiCode, cur.elo, targetCode);
       const qList = generateDuelQuestions(top, diff, MATCH_LENGTH);
       const plan = planOpponentAnswers({
@@ -1787,18 +1779,20 @@ export function DuelTiuApp() {
     [cleanupAllRealtime]
   );
 
-  // Start Staged Online Ranked Matchmaking (with automatic Bot fallback)
+  // Start Staged Online Ranked Matchmaking (with automatic Bot fallback at 8s)
   const startRankedMatch = useCallback(
     (
       overrideDiff?: DuelDifficulty,
       overrideTopic?: DuelTopicFilter,
-      overrideTargetOpp?: string | null
+      overrideOwnInstansi?: boolean
     ) => {
       warmUpAudio();
       const diff = overrideDiff ?? difficulty;
       const top = overrideTopic ?? topic;
-      const targetCode =
-        overrideTargetOpp !== undefined ? overrideTargetOpp : targetOppInstansiRef.current;
+      const isOwn =
+        overrideOwnInstansi !== undefined ? overrideOwnInstansi : challengeOwnInstansiRef.current;
+      const cur = stateRef.current;
+      const targetCode = isOwn ? cur.instansiCode : null;
       cleanupAllRealtime();
       finalizedMatchRef.current = false;
 
@@ -1811,7 +1805,6 @@ export function DuelTiuApp() {
       setMatchTopic(top);
       matchTopicRef.current = top;
       setSearchStage(1);
-      setSearchElapsedSec(0);
       setOpponent(null);
       opponentRef.current = null;
       setLastMatchSummary(null);
@@ -1821,13 +1814,6 @@ export function DuelTiuApp() {
       setPhase("searching");
       phaseRef.current = "searching";
 
-      // Live elapsed timer for staged search UI
-      const startedAt = Date.now();
-      searchTickRef.current = window.setInterval(() => {
-        setSearchElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
-      }, 500);
-
-      const cur = stateRef.current;
       const me = {
         playerId: cur.guestId,
         nickname: cur.nickname,
@@ -1852,7 +1838,7 @@ export function DuelTiuApp() {
             return;
           }
 
-          // Mode tantang instansi spesifik: jangan buka tiket publik, scan ulang cepat lalu fallback bot instansi target
+          // Mode duel internal (instansi sendiri): jangan buka tiket publik, scan ulang di 4s lalu fallback bot di 8s
           if (targetCode) {
             searchStage2Ref.current = window.setTimeout(() => {
               if (phaseRef.current !== "searching") return;
@@ -1867,12 +1853,12 @@ export function DuelTiuApp() {
                   enterLiveRoom(found.roomId, found.role);
                 }
               });
-            }, 2200);
+            }, 4000);
 
             searchFallbackRef.current = window.setTimeout(() => {
               if (phaseRef.current !== "searching") return;
-              launchBotFallbackMatch(diff, top, targetCode);
-            }, 4200);
+              launchBotFallbackMatch(diff, top, true);
+            }, 8000);
             return;
           }
 
@@ -1903,17 +1889,17 @@ export function DuelTiuApp() {
             });
           }, 4000);
 
-          // Stage 3 (8.5s): Automatic seamless Bot fallback so player never waits forever
+          // Stage 3 (8.0s): Automatic seamless Bot fallback so player stays on chosen topic
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
-            launchBotFallbackMatch(diff, top, null);
-          }, 8500);
+            launchBotFallbackMatch(diff, top, false);
+          }, 8000);
         })
         .catch(() => {
           // Graceful offline degradation to bot match
           searchFallbackRef.current = window.setTimeout(() => {
             if (phaseRef.current !== "searching") return;
-            launchBotFallbackMatch(diff, top, targetCode);
+            launchBotFallbackMatch(diff, top, isOwn);
           }, 1500);
         });
     },
@@ -2258,24 +2244,6 @@ export function DuelTiuApp() {
   const instansiDetailObj = selectedInstansiDetail
     ? rankedInstansi.find((i) => i.code === selectedInstansiDetail) ?? null
     : null;
-
-  const selectedOppInstansi = targetOppInstansi ? getInstansi(targetOppInstansi) : null;
-  const isInternalTarget = Boolean(
-    targetOppInstansi && targetOppInstansi === state.instansiCode
-  );
-
-  const filteredOppInstansi = useMemo(() => {
-    const q = oppInstansiSearch.trim().toLowerCase();
-    return INSTANSI_LIST.filter((item) => {
-      if (oppInstansiGroup !== "Semua" && item.group !== oppInstansiGroup) return false;
-      if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.shortName.toLowerCase().includes(q) ||
-        item.code.toLowerCase().includes(q)
-      );
-    });
-  }, [oppInstansiSearch, oppInstansiGroup]);
 
   const filteredOnboardingInstansi = useMemo(() => {
     const q = onboardingSearch.trim().toLowerCase();
@@ -2652,59 +2620,58 @@ export function DuelTiuApp() {
                   </span>
                 </div>
 
-                {/* Opponent picker (Random or chosen instansi) */}
+                {/* Opponent mode toggle (Random vs Own Instansi) */}
                 <div className="flex flex-col items-center text-center">
                   <button
                     type="button"
-                    onClick={() => setShowOppInstansiModal(true)}
+                    onClick={() => {
+                      setChallengeOwnInstansi((prev) => {
+                        const next = !prev;
+                        challengeOwnInstansiRef.current = next;
+                        return next;
+                      });
+                    }}
                     className="tilt-right cursor-pointer"
-                    title="Pilih lawan instansi"
+                    title={challengeOwnInstansi ? "Kembali ke lawan acak" : "Lawan instansi sendiri"}
                   >
                     <InstansiBadge
-                      instansi={selectedOppInstansi ?? previewInstansi}
+                      instansi={challengeOwnInstansi ? playerInstansi : previewInstansi}
                       size="lg"
-                      mystery={!selectedOppInstansi}
+                      mystery={!challengeOwnInstansi}
                     />
                   </button>
                   <p className="mt-3 text-xs font-semibold text-[#dce5ff]/70">melawan</p>
                   <p className="mt-0.5 text-xl font-extrabold text-[#fffdf8] sm:text-2xl leading-tight">
-                    {selectedOppInstansi ? selectedOppInstansi.shortName : "Lawan acak"}
+                    {challengeOwnInstansi ? playerInstansi.shortName : "Lawan acak"}
                   </p>
-                  {selectedOppInstansi ? (
+                  {challengeOwnInstansi ? (
                     <>
                       <p className="mt-1 text-[11px] font-semibold text-[#d6ff43]/90">
-                        {isInternalTarget ? "Duel internal · Elo instansi tetap" : "Instansi pilihan"}
+                        Duel internal · Elo instansi tetap
                       </p>
-                      <div className="mt-1 flex items-center justify-center gap-2 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setShowOppInstansiModal(true)}
-                          className="font-bold text-[#dce5ff]/85 underline underline-offset-2 hover:text-[#d6ff43] cursor-pointer"
-                        >
-                          Ganti
-                        </button>
-                        <span className="text-[#dce5ff]/35">·</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            targetOppInstansiRef.current = null;
-                            setTargetOppInstansi(null);
-                          }}
-                          className="font-bold text-[#dce5ff]/70 underline underline-offset-2 hover:text-[#fffdf8] cursor-pointer"
-                        >
-                          Acak
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          challengeOwnInstansiRef.current = false;
+                          setChallengeOwnInstansi(false);
+                        }}
+                        className="mt-1.5 inline-flex items-center rounded-full border border-[#dce5ff]/35 bg-[#0a1438]/60 px-3 py-1 text-[11px] font-bold text-[#dce5ff]/90 transition-colors hover:border-[#d6ff43] hover:text-[#d6ff43] cursor-pointer"
+                      >
+                        Kembali ke lawan acak
+                      </button>
                     </>
                   ) : (
                     <>
                       <p className="mt-1 text-xs text-[#dce5ff]/60">dari instansi lain</p>
                       <button
                         type="button"
-                        onClick={() => setShowOppInstansiModal(true)}
-                        className="mt-1 text-[11px] font-bold text-[#d6ff43]/90 underline underline-offset-2 hover:text-[#d6ff43] cursor-pointer"
+                        onClick={() => {
+                          challengeOwnInstansiRef.current = true;
+                          setChallengeOwnInstansi(true);
+                        }}
+                        className="mt-1.5 inline-flex items-center rounded-full border border-[#d6ff43]/55 bg-[#0a1438]/60 px-3 py-1 text-[11px] font-bold text-[#d6ff43] transition-colors hover:bg-[#d6ff43] hover:text-[#09112b] cursor-pointer"
                       >
-                        Pilih instansi
+                        Lawan instansi sendiri
                       </button>
                     </>
                   )}
@@ -2740,7 +2707,7 @@ export function DuelTiuApp() {
                   className="inline-flex min-h-[32px] sm:min-h-[40px] items-center gap-1 sm:gap-1.5 rounded-full border-[1.5px] border-[#d6ff43] bg-[#0a1438]/40 px-2.5 sm:px-4 text-[11px] sm:text-xs font-bold text-[#d6ff43] transition-colors hover:bg-[#d6ff43] hover:text-[#09112b] cursor-pointer"
                 >
                   <Grid3X3 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                  Semua topik
+                  Pilih topik
                 </button>
               </div>
 
@@ -2785,7 +2752,7 @@ export function DuelTiuApp() {
                   onClick={() => startRankedMatch()}
                   className="btn-3d-lime flex h-15 flex-[1.65] items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] px-6 text-lg font-extrabold text-[#09112b] cursor-pointer"
                 >
-                  {selectedOppInstansi ? `Tantang ${selectedOppInstansi.shortName}` : "Lawan Acak"}
+                  {challengeOwnInstansi ? "Lawan Instansi Sendiri" : "Lawan Acak"}
                 </button>
                 <button
                   type="button"
@@ -3440,7 +3407,7 @@ export function DuelTiuApp() {
             difficulty={matchDifficulty}
             topic={matchTopic}
             searchStage={searchStage}
-            elapsedSec={searchElapsedSec}
+            isInternalDuel={challengeOwnInstansi}
             fewerAnimations={state.prefs.fewerAnimations}
             onCancel={handleCancelSearch}
           />
@@ -4132,7 +4099,7 @@ export function DuelTiuApp() {
                   className="btn-3d-lime flex h-13 items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] px-5 text-sm font-extrabold text-[#09112b] whitespace-nowrap cursor-pointer"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  {selectedOppInstansi ? `Tantang ${selectedOppInstansi.shortName} lagi` : "Lawan acak lagi"}
+                  {challengeOwnInstansi ? "Lawan instansi sendiri lagi" : "Lawan acak lagi"}
                 </button>
                 <button
                   type="button"
@@ -4279,21 +4246,28 @@ export function DuelTiuApp() {
         </nav>
       )}
 
-      {/* === MODAL: SEMUA TOPIK (3x3 Grid with per-topic Elo) === */}
+      {/* === MODAL: PILIH TOPIK (3-column SmartestCountry-style sheet) === */}
       {showAllTopicsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 sm:items-center sm:p-4 backdrop-blur-sm"
+          onClick={() => setShowAllTopicsModal(false)}
+        >
+          <div
+            className="w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl border-t sm:border border-[#243980] bg-[#101b42] px-4 pt-5 pb-7 sm:p-6 shadow-2xl max-h-[88vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-[#fffdf8]">Pilih Topik TIU</h2>
+              <h2 className="text-xl font-extrabold text-[#fffdf8]">Pilih topik</h2>
               <button
                 type="button"
                 onClick={() => setShowAllTopicsModal(false)}
                 className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
+                aria-label="Tutup modal pilih topik"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <div className="mt-5 grid grid-cols-3 gap-2.5 sm:gap-3">
               {DUEL_TOPICS.map((item) => {
                 const active = topic === item.id;
                 const TopicIcon = TOPIC_ICON_MAP[item.id];
@@ -4305,22 +4279,14 @@ export function DuelTiuApp() {
                       setTopic(item.id);
                       setShowAllTopicsModal(false);
                     }}
-                    className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                    className={`flex min-h-[96px] sm:min-h-[108px] flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-3.5 sm:px-3 sm:py-4 text-center transition-all cursor-pointer ${
                       active
-                        ? "border-[#d6ff43] bg-[#162456]"
-                        : "border-[#243980] bg-[#0b1536] hover:border-[#2143d8]"
+                        ? "border-[#fffdf8] bg-[#fffdf8] text-[#09112b] shadow-md"
+                        : "border-[#dce5ff]/20 bg-[#162456]/60 text-[#fffdf8] hover:border-[#d6ff43]/60 hover:bg-[#162456]"
                     }`}
                   >
-                    <span
-                      className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
-                        active
-                          ? "bg-[#d6ff43] text-[#09112b]"
-                          : "bg-[#162456] text-[#dce5ff]/85"
-                      }`}
-                    >
-                      <TopicIcon className="h-[18px] w-[18px]" />
-                    </span>
-                    <span className="mt-2.5 text-sm font-bold leading-snug text-[#fffdf8]">
+                    <TopicIcon className="h-6 w-6 shrink-0" strokeWidth={2} />
+                    <span className="text-[11px] sm:text-[13px] font-bold leading-snug break-words">
                       {item.label}
                     </span>
                   </button>
@@ -4540,20 +4506,21 @@ export function DuelTiuApp() {
               );
             })()}
             <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  targetOppInstansiRef.current = instansiDetailObj.code;
-                  setTargetOppInstansi(instansiDetailObj.code);
-                  setSelectedInstansiDetail(null);
-                  setActiveTab("main");
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] py-3 text-sm font-extrabold text-[#09112b] cursor-pointer"
-              >
-                <Swords className="h-4 w-4" />
-                Tantang {instansiDetailObj.shortName}
-              </button>
-              {instansiDetailObj.code !== state.instansiCode && (
+              {instansiDetailObj.code === state.instansiCode ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    challengeOwnInstansiRef.current = true;
+                    setChallengeOwnInstansi(true);
+                    setSelectedInstansiDetail(null);
+                    setActiveTab("main");
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#d6ff43] py-3 text-sm font-extrabold text-[#09112b] cursor-pointer"
+                >
+                  <Swords className="h-4 w-4" />
+                  Lawan Instansi Sendiri
+                </button>
+              ) : (
                 <button
                   type="button"
                   onClick={() => {
@@ -4648,126 +4615,7 @@ export function DuelTiuApp() {
         </div>
       )}
 
-      {/* === MODAL: INSTANSI PICKER & NICKNAME === */}
-      {/* === MODAL: PILIH LAWAN INSTANSI === */}
-      {showOppInstansiModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-[#fffdf8]">Pilih Lawan Instansi</h2>
-              <button
-                type="button"
-                onClick={() => setShowOppInstansiModal(false)}
-                className="rounded-lg p-1 text-[#dce5ff]/70 hover:bg-[#162456] hover:text-[#fffdf8] cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Opsi Lawan Acak di baris paling atas */}
-            <button
-              type="button"
-              onClick={() => {
-                targetOppInstansiRef.current = null;
-                setTargetOppInstansi(null);
-                setShowOppInstansiModal(false);
-              }}
-              className={`mt-4 flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-                targetOppInstansi === null
-                  ? "border-[#d6ff43] bg-[#162456]"
-                  : "border-[#243980] bg-[#0b1536] hover:border-[#2143d8]"
-              }`}
-            >
-              <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                  targetOppInstansi === null
-                    ? "bg-[#d6ff43] text-[#09112b]"
-                    : "bg-[#162456] text-[#d6ff43]"
-                }`}
-              >
-                <Shuffle className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-extrabold text-[#fffdf8]">Lawan Acak</p>
-                <p className="text-xs text-[#dce5ff]/65">Cari lawan secara acak dari instansi lain</p>
-              </div>
-              {targetOppInstansi === null && (
-                <Check className="h-4 w-4 shrink-0 text-[#d6ff43]" />
-              )}
-            </button>
-
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#dce5ff]/50" />
-                <input
-                  value={oppInstansiSearch}
-                  onChange={(e) => setOppInstansiSearch(e.target.value)}
-                  placeholder="Cari kementerian / lembaga..."
-                  className="w-full rounded-xl border border-[#243980] bg-[#0b1536] py-2 pl-9 pr-3 text-sm text-[#fffdf8] placeholder:text-[#dce5ff]/45 focus:border-[#d6ff43] focus:outline-none"
-                />
-              </div>
-              <div className="flex gap-1 rounded-xl border border-[#243980] bg-[#0b1536] p-1">
-                {(["Semua", "Kementerian", "Lembaga"] as const).map((grp) => (
-                  <button
-                    key={grp}
-                    type="button"
-                    onClick={() => setOppInstansiGroup(grp)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                      oppInstansiGroup === grp
-                        ? "bg-[#d6ff43] text-[#09112b]"
-                        : "text-[#dce5ff]/75 hover:text-[#fffdf8]"
-                    }`}
-                  >
-                    {grp}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="arena-scroll mt-3 grid flex-1 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-              {filteredOppInstansi.map((inst) => {
-                const isSelected = targetOppInstansi === inst.code;
-                const isSelf = inst.code === state.instansiCode;
-                return (
-                  <button
-                    key={inst.code}
-                    type="button"
-                    onClick={() => {
-                      targetOppInstansiRef.current = inst.code;
-                      setTargetOppInstansi(inst.code);
-                      setShowOppInstansiModal(false);
-                    }}
-                    className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? "border-[#d6ff43] bg-[#162456]"
-                        : "border-[#243980] bg-[#0b1536] hover:border-[#2143d8]"
-                    }`}
-                  >
-                    <InstansiBadge instansi={inst} size="xs" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-[#fffdf8]">{inst.shortName}</p>
-                      <p className="truncate text-[11px] text-[#dce5ff]/60">{inst.name}</p>
-                      {isSelf && (
-                        <p className="mt-0.5 text-[10px] font-bold text-[#d6ff43]">
-                          Instansimu · Elo instansi tetap
-                        </p>
-                      )}
-                    </div>
-                    {isSelected && <Check className="h-4 w-4 shrink-0 text-[#d6ff43]" />}
-                  </button>
-                );
-              })}
-              {filteredOppInstansi.length === 0 && (
-                <p className="col-span-full py-6 text-center text-xs text-[#dce5ff]/60">
-                  Instansi tidak ditemukan.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* === MODAL: PILIH INSTANSI & PROFIL === */}
+      {/* === MODAL: INSTANSI PICKER & PROFIL === */}
       {showInstansiModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
           <div className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-3xl border border-[#243980] bg-[#101b42] p-6 shadow-2xl">

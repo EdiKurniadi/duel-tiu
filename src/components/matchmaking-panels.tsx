@@ -22,7 +22,7 @@ interface SearchingPanelProps {
   difficulty: DuelDifficulty;
   topic: DuelTopicFilter;
   searchStage: 1 | 2;
-  elapsedSec: number;
+  isInternalDuel?: boolean;
   fewerAnimations: boolean;
   onCancel: () => void;
 }
@@ -35,23 +35,24 @@ export function SearchingPanel({
   difficulty,
   topic,
   searchStage,
-  elapsedSec,
+  isInternalDuel = false,
   fewerAnimations,
   onCancel,
 }: SearchingPanelProps) {
   const topicLabel = DUEL_TOPICS.find((t) => t.id === topic)?.label ?? topic;
-  const stageText =
-    searchStage === 1
-      ? "Mencari lawan online setara (±150 Elo)..."
-      : "Memperluas pencarian rating & instansi (±350 Elo)...";
+  const stageText = isInternalDuel
+    ? searchStage === 1
+      ? "Mencari rekan se-instansi online (±350 Elo)..."
+      : "Memindai antrean internal yang tersedia..."
+    : searchStage === 1
+    ? "Mencari lawan online setara (±150 Elo)..."
+    : "Memperluas pencarian rating & instansi (±350 Elo)...";
 
   return (
     <section className="mx-auto max-w-2xl rounded-3xl border border-[#243980] bg-[#101b42]/95 p-6 sm:p-8 text-center shadow-[0_24px_60px_rgba(4,9,26,0.6)] animate-fade-up">
       <div className="flex items-center justify-center gap-2 text-xs font-bold text-[#d6ff43]">
         <Loader2 className={`h-4 w-4 ${fewerAnimations ? "" : "animate-spin"}`} />
-        <span>Mencari Lawan Ranked</span>
-        <span className="text-[#dce5ff]/50">·</span>
-        <span className="font-mono tabular-nums text-[#dce5ff]/85">{elapsedSec} dtk</span>
+        <span>{isInternalDuel ? "Mencari Lawan Internal" : "Mencari Lawan Ranked"}</span>
       </div>
 
       <h2 className="mt-3 text-xl sm:text-2xl font-extrabold text-[#fffdf8]">
@@ -94,12 +95,27 @@ export function SearchingPanel({
         </span>
 
         <div className="flex flex-col items-center">
-          <InstansiBadge instansi={previewInstansi} size="lg" mystery />
-          <p className="mt-3 text-sm font-extrabold text-[#dce5ff]/85">Memindai lawan</p>
-          <p className="text-xs text-[#dce5ff]/60">Instansi SSCASN</p>
-          <p className="mt-0.5 text-xs font-medium text-[#dce5ff]/50 tabular-nums">
-            {searchStage === 1 ? "±150 Elo" : "±350 Elo"}
-          </p>
+          {isInternalDuel ? (
+            <>
+              <InstansiBadge instansi={playerInstansi} size="lg" />
+              <p className="mt-3 text-sm font-extrabold text-[#dce5ff]/85">
+                {playerInstansi.shortName}
+              </p>
+              <p className="text-xs text-[#d6ff43]/90">Duel internal · Elo instansi tetap</p>
+              <p className="mt-0.5 text-xs font-medium text-[#dce5ff]/50 tabular-nums">
+                ±350 Elo
+              </p>
+            </>
+          ) : (
+            <>
+              <InstansiBadge instansi={previewInstansi} size="lg" mystery />
+              <p className="mt-3 text-sm font-extrabold text-[#dce5ff]/85">Memindai lawan</p>
+              <p className="text-xs text-[#dce5ff]/60">Instansi lain</p>
+              <p className="mt-0.5 text-xs font-medium text-[#dce5ff]/50 tabular-nums">
+                {searchStage === 1 ? "±150 Elo" : "±350 Elo"}
+              </p>
+            </>
+          )}
         </div>
       </div>
 
