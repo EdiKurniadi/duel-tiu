@@ -101,7 +101,7 @@ export function SearchingPanel({
               <p className="mt-3 text-sm font-extrabold text-[#dce5ff]/85">
                 {playerInstansi.shortName}
               </p>
-              <p className="text-xs text-[#d6ff43]/90">Duel internal · Elo instansi tetap</p>
+              <p className="text-xs text-[#d6ff43]/90">Duel internal</p>
               <p className="mt-0.5 text-xs font-medium text-[#dce5ff]/50 tabular-nums">
                 ±350 Elo
               </p>

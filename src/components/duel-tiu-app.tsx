@@ -2647,7 +2647,7 @@ export function DuelTiuApp() {
                   {challengeOwnInstansi ? (
                     <>
                       <p className="mt-1 text-[11px] font-semibold text-[#d6ff43]/90">
-                        Duel internal · Elo instansi tetap
+                        Duel internal
                       </p>
                       <button
                         type="button"
@@ -3549,7 +3549,7 @@ export function DuelTiuApp() {
                           ? "bg-[#5fd38a]"
                           : "bg-transparent border-[1.5px] border-[#fffdf8]/50"
                         : rec.oppCorrect
-                        ? "bg-[#fffdf8]"
+                        ? "bg-[#d6ff43]"
                         : "bg-[#e43d2f]";
                       return <span key={i} className={`h-2.5 w-2.5 rounded-full ${cls}`} />;
                     })}
@@ -3704,11 +3704,6 @@ export function DuelTiuApp() {
                         onClick={() => handleSelectAnswer(opt.key)}
                         className={`relative overflow-visible flex min-h-[82px] items-center justify-center rounded-xl px-2 py-2 text-[#10100f] transition-[transform,background-color,border-color,opacity,box-shadow] duration-100 active:scale-[0.985] cursor-pointer disabled:cursor-default ${cardStyle}`}
                       >
-                        {roundStage === "active" && isPlayerPicked && (
-                          <span className="animate-pop-in absolute -top-2.5 right-1.5 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#d6ff43] bg-[#09112b] text-[#d6ff43] shadow-md">
-                            <Check className="h-3 w-3 stroke-[3]" />
-                          </span>
-                        )}
                         {roundStage === "revealing" && lastRoundRecord && (isPlayerPicked || isOppPicked) && (
                           <div
                             className={`animate-pop-in absolute -top-3 right-1.5 z-10 flex items-center gap-1 rounded-full border-2 bg-[#09112b] px-2 py-0.5 text-[10px] font-black shadow-lg ${
@@ -3940,7 +3935,7 @@ export function DuelTiuApp() {
                     </span>
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[#dce5ff]/15 bg-[#09112b]/70 px-2.5 py-0.5 font-semibold text-[#dce5ff]">
                       {lastMatchSummary.playerInstansi === lastMatchSummary.opponentInstansi ? (
-                        <span className="text-[#dce5ff]/85">Duel internal · Elo instansi tetap</span>
+                        <span className="text-[#dce5ff]/85">Duel internal</span>
                       ) : (
                         <>
                           <span>{playerInstansi.shortName}</span>
