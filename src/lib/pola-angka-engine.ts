@@ -30,6 +30,8 @@ export interface PolaAngkaQuestion {
   difficulty: 1 | 2 | 3;
 }
 
+const MATRIX_NEUTRAL_PROMPT = "Tentukan nilai yang tepat mengisi tanda tanya?";
+
 const ALL_KINDS: PolaAngkaQuestionKind[] = [
   "matriks-horizontal",
   "matriks-vertikal",
@@ -136,7 +138,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Operasi Baris: c1 × c2 + c3 = c4",
-      prompt: "Amati pola antarangka pada setiap baris, lalu tentukan pengganti tanda ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [
         ans + 2,
@@ -176,7 +178,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Operasi Baris: c1 × c2 − c3 = c4",
-      prompt: "Temukan angka pengganti tanda ? dengan membaca pola per baris ke kanan.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [
         ans + 1,
@@ -216,7 +218,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Jumlah Lalu Kali: (c1 + c2) × c3 = c4",
-      prompt: "Perhatikan hubungan keempat bilangan pada tiap baris, lalu isi tanda ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [
         ans + 2,
@@ -256,7 +258,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Jumlah Lalu Bagi: (c1 + c2) ÷ c3 = c4",
-      prompt: "Tentukan bilangan pengganti tanda ? berdasarkan pola baris berikut.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3, ans * 2]),
       correctAnswer: String(ans),
@@ -286,7 +288,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Kali Tambah Jumlah: c1×c2 + c1 + c2 = c3",
-      prompt: "Cari nilai ? yang tepat pada tabel matriks 3×3 berikut.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [
         vals[2][0] * vals[2][1],
@@ -345,7 +347,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Kesetaraan Hasil Kali: c1 × c2 = c3 × c4",
-      prompt: "Setiap baris memiliki kesetaraan hasil kali kiri dan kanan. Tentukan nilai ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3, ans + 4]),
       correctAnswer: String(ans),
@@ -380,7 +382,7 @@ function generateMatriksHorizontal(
       id: makeId("mh"),
       kind: "matriks-horizontal",
       patternName: "Kesetaraan Ujung & Tengah: c1 + c4 = c2 + c3",
-      prompt: "Temukan nilai pengganti ? dengan mengamati keseimbangan penjumlahan baris.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "horizontal" },
       options: buildNumericOptions(ans, [
         ans + 1,
@@ -397,6 +399,42 @@ function generateMatriksHorizontal(
       ),
       tip: "Jumlah dua bilangan tepi (kiri + kanan) sama persis dengan jumlah dua bilangan di tengah.",
       difficulty,
+    };
+  }
+
+  // Template 9 (HOTS): 4-column matrix D = A × B + C²
+  if (template === 9) {
+    const vals9: number[][] = [];
+    for (let r = 0; r < 3; r++) {
+      const a = randInt(2, 7);
+      const b = randInt(2, 6);
+      const c = randInt(2, 6);
+      vals9.push([a, b, c, a * b + c * c]);
+    }
+    const tRow9 = 2;
+    const tCol9 = askMiddle ? pick([1, 2] as const) : 3;
+    const ans9 = vals9[tRow9][tCol9];
+    const rows9 = vals9.map((row, ri) =>
+      row.map((v, ci) => (ri === tRow9 && ci === tCol9 ? "?" : String(v)))
+    );
+    return {
+      id: makeId("mh"),
+      kind: "matriks-horizontal",
+      patternName: "Operasi Baris: A × B + C² = D",
+      prompt: MATRIX_NEUTRAL_PROMPT,
+      table: { rows: rows9, direction: "horizontal" },
+      options: buildNumericOptions(ans9, [ans9 + 2, ans9 - 2, ans9 + 4, ans9 - 4, ans9 + 6]),
+      correctAnswer: String(ans9),
+      formulaHint: "A × B + C² = D",
+      steps: [
+        ...vals9.slice(0, 2).map(
+          (row, ri) =>
+            `Baris ${ri + 1}: (${row[0]} × ${row[1]}) + ${row[2]}² = ${row[0] * row[1]} + ${row[2] * row[2]} = ${row[3]}`
+        ),
+        `Baris 3: (${vals9[2][0]} × ${vals9[2][1]}) + ${vals9[2][2]}² = ${vals9[2][3]} → ? = ${ans9}`,
+      ],
+      tip: "Pada matriks 4 kolom, uji kombinasi perkalian dua kolom ditambah kuadrat kolom ketiga.",
+      difficulty: 3,
     };
   }
 
@@ -417,7 +455,7 @@ function generateMatriksHorizontal(
     id: makeId("mh"),
     kind: "matriks-horizontal",
     patternName: isPlus ? "Kuadrat Baris: c1² + c2 = c3" : "Kuadrat Baris: c1² − c2 = c3",
-    prompt: "Perhatikan pola kuadrat pada tiap baris matriks berikut untuk mencari ?.",
+    prompt: MATRIX_NEUTRAL_PROMPT,
     table: { rows, direction: "horizontal" },
     options: buildNumericOptions(ans, [
       ans + 2,
@@ -474,7 +512,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Operasi Kolom: r1 × r2 + r3 = r4",
-      prompt: "Baca pola ke bawah pada setiap kolom, lalu tentukan angka pengganti tanda ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [
         ans + 2,
@@ -515,7 +553,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Operasi Kolom: r1 × r2 − r3 = r4",
-      prompt: "Temukan bilangan pengganti tanda ? dengan membaca pola per kolom ke bawah.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [
         ans + 1,
@@ -555,7 +593,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Kolom Tengah-Bawah: r2 × r3 + r1 = r4",
-      prompt: "Tentukan nilai ? pada baris paling bawah berdasarkan pola tiap kolom.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [
         ans + 2,
@@ -598,7 +636,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Fibonacci Vertikal Berantai",
-      prompt: "Setiap kolom mengikuti pola penjumlahan berantai ke bawah. Isi tanda ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [ans + 2, ans - 2, ans + 4, ans - 4, ans + 1, ans - 3]),
       correctAnswer: String(ans),
@@ -632,7 +670,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: isAdd ? "Kuadrat Kolom: r1² + r2 = r3" : "Kuadrat Kolom: r1² − r2 = r3",
-      prompt: "Temukan angka pengganti ? dengan menganalisis pola vertikal tiap kolom.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [
         ans + 2,
@@ -674,7 +712,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Rata-Rata Kolom: (r1 + r2 + r3) ÷ 3 = r4",
-      prompt: "Temukan nilai ? pada baris terakhir dengan membaca pola ke bawah.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3, ans * 3]),
       correctAnswer: String(ans),
@@ -714,7 +752,7 @@ function generateMatriksVertikal(
       id: makeId("mv"),
       kind: "matriks-vertikal",
       patternName: "Kesetaraan Kali Kolom: r1 × r4 = r2 × r3",
-      prompt: "Setiap kolom memiliki kesetaraan hasil kali pasangan luar dan dalam. Cari ?.",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { rows, direction: "vertical" },
       options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3, ans + 4]),
       correctAnswer: String(ans),
@@ -747,7 +785,7 @@ function generateMatriksVertikal(
     id: makeId("mv"),
     kind: "matriks-vertikal",
     patternName: "Kombinasi Linear Kolom: r1 + 2·r2 + r3 = r4",
-    prompt: "Amati pola pembobotan tiap baris pada kolom 1 dan 2, lalu tentukan ?.",
+    prompt: MATRIX_NEUTRAL_PROMPT,
     table: { rows, direction: "vertical" },
     options: buildNumericOptions(ans, [
       ans + cols[2][1],
@@ -790,7 +828,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Fungsi Linear Naik",
-      prompt: `Tentukan nilai untuk suku ke-${ns[3]} berdasarkan pola tabel berikut.`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [ans + a, ans - a, ans + 2, ans - 2, ans + 4], true),
       correctAnswer: String(ans),
@@ -815,7 +853,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Fungsi Linear Turun (Hingga Negatif)",
-      prompt: `Perhatikan penurunan nilai setiap pertambahan n, lalu tentukan nilai pada n = ${ns[3]}.`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [ans + a, ans - a, -ans, ans + 3, ans - 3], true),
       correctAnswer: String(ans),
@@ -844,7 +882,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Cari Balik Suku ke-n",
-      prompt: `Berapa nilai Suku ke-n yang menghasilkan nilai ${targetVal}?`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3]),
       correctAnswer: String(ans),
@@ -871,7 +909,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Pola Kuadrat Geser",
-      prompt: `Tentukan nilai untuk Suku ke-${ns[3]} berdasarkan pola kuadrat pada tabel.`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [
         ns[3] * ns[3],
@@ -901,7 +939,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Perkalian Berfaktor n(n + k)",
-      prompt: `Amati kelipatan Nilai terhadap Suku ke-n, lalu tentukan pengganti tanda ?.`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [
         ans + ns[3],
@@ -933,7 +971,7 @@ function generateSukuKeN(
         id: makeId("sn"),
         kind: "suku-ke-n",
         patternName: "Pola Kubik Geser",
-        prompt: `Nilai tumbuh sangat cepat. Tentukan nilai pada Suku ke-${ns[3]}!`,
+        prompt: MATRIX_NEUTRAL_PROMPT,
         table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
         options: buildNumericOptions(ans, [
           ns[3] ** 3,
@@ -959,7 +997,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: "Pola Bilangan Segitiga",
-      prompt: `Tentukan nilai pada Suku ke-${ns[3]} berdasarkan pola tabel berikut.`,
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [ans + 3, ans - 3, ans + ns[3], ans - ns[3], ans + 1]),
       correctAnswer: String(ans),
@@ -1021,7 +1059,7 @@ function generateSukuKeN(
       id: makeId("sn"),
       kind: "suku-ke-n",
       patternName: meta.name,
-      prompt: "Kolom kiri berisi kode 3 digit abc yang tidak berurutan. Pecahkan aturan digitnya untuk mengisi ?!",
+      prompt: MATRIX_NEUTRAL_PROMPT,
       table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
       options: buildNumericOptions(ans, [ans + 2, ans - 2, ans + 4, ans - 4, ans + 6, ans - 6]),
       correctAnswer: String(ans),
@@ -1044,7 +1082,7 @@ function generateSukuKeN(
     id: makeId("sn"),
     kind: "suku-ke-n",
     patternName: addN ? "Eksponensial 2ⁿ + n" : `Eksponensial 2ⁿ + ${k}`,
-    prompt: `Amati pertumbuhan nilai yang selalu berlipat dua. Tentukan nilai pada Suku ke-${ns[3]}.`,
+    prompt: MATRIX_NEUTRAL_PROMPT,
     table: { headers: ["Suku ke-n", "Nilai"], rows, direction: "suku" },
     options: buildNumericOptions(ans, [2 ** ns[3], ans + 2, ans - 2, ans + 4, ans - 4]),
     correctAnswer: String(ans),
@@ -1566,6 +1604,37 @@ function generateDeretExtra(
     };
   }
 
+  // Standard #14: Deret selisih berkurang separuh (÷2) tiap langkah
+  if (tplNum === 14) {
+    const isDown = Math.random() < 0.65;
+    const baseDiff = pick([32, 48, 64] as const);
+    const diffs = [baseDiff, baseDiff / 2, baseDiff / 4, baseDiff / 8, baseDiff / 16].map((d) =>
+      isDown ? -d : d
+    );
+    const start = isDown ? baseDiff * 2 + randInt(8, 28) : randInt(4, 24);
+    const seq: number[] = [start];
+    for (const d of diffs) seq.push(seq[seq.length - 1] + d);
+    const ans = seq[seq.length - 1];
+    const stepText = diffs.map((d) => (d > 0 ? `+${d}` : String(d))).join(", ");
+    return {
+      id: makeId("dr"),
+      kind: "deret",
+      patternName: "Deret Selisih Separuh",
+      prompt: "Tentukan angka berikutnya pada barisan bilangan berikut!",
+      sequence: [...seq.slice(0, 5).map(String), "?"],
+      options: buildNumericOptions(ans, [ans + 2, ans - 2, ans + 4, ans - 4, ans + 1, ans - 1]),
+      correctAnswer: String(ans),
+      formulaHint: "Selisih tiap langkah dibagi 2",
+      steps: [
+        `Pola selisih antar suku: ${stepText}.`,
+        `Setiap langkah, besar selisih selalu berkurang separuhnya (÷2).`,
+        `Suku berikutnya: ${seq[4]} ${diffs[4] > 0 ? `+ ${diffs[4]}` : `− ${Math.abs(diffs[4])}`} = ${ans}.`,
+      ],
+      tip: "Jika loncatan angka cepat mengecil lalu melambat, cek apakah selisihnya selalu dibagi 2.",
+      difficulty: 1,
+    };
+  }
+
   return null;
 }
 
@@ -1632,7 +1701,7 @@ export function generatePolaAngkaByTier(
         q = generateSukuKeN(1, 1);
         break;
       case "deret": {
-        const tpl = pick([1, 7, 8, 9, 10] as const);
+        const tpl = pick([1, 7, 8, 9, 10, 14] as const);
         q = tpl === 1 ? generateDeret(1, 1) : generateDeretExtra(tpl)!;
         break;
       }
@@ -1647,7 +1716,7 @@ export function generatePolaAngkaByTier(
   // tier === "hots"
   switch (chosenKind) {
     case "matriks-horizontal": {
-      const tpl = pick([4, 6, 8] as const);
+      const tpl = pick([4, 6, 8, 9] as const);
       q = generateMatriksHorizontal(15, tpl, true);
       break;
     }
@@ -1699,10 +1768,12 @@ export const POLA_ANGKA_TEMPLATE_META: PolaAngkaTemplateMeta[] = [
   { id: "pa-std-dr-8", kind: "deret", tplNum: 8, tier: "standard", label: "Deret: Geometri Bersih" },
   { id: "pa-std-dr-9", kind: "deret", tplNum: 9, tier: "standard", label: "Deret: 2 Larik Sederhana" },
   { id: "pa-std-dr-10", kind: "deret", tplNum: 10, tier: "standard", label: "Deret: Huruf Alfabet 1 Tingkat" },
-  // HOTS (22)
+  { id: "pa-std-dr-14", kind: "deret", tplNum: 14, tier: "standard", label: "Deret: Selisih Separuh (÷2)" },
+  // HOTS (23)
   { id: "pa-hots-mh-4", kind: "matriks-horizontal", tplNum: 4, tier: "hots", label: "Matriks Horizontal: (c1+c2)/c3 = c4" },
   { id: "pa-hots-mh-6", kind: "matriks-horizontal", tplNum: 6, tier: "hots", label: "Matriks Horizontal: c1×c2 = c3×c4" },
   { id: "pa-hots-mh-8", kind: "matriks-horizontal", tplNum: 8, tier: "hots", label: "Matriks Horizontal: c1² ± c2 = c3" },
+  { id: "pa-hots-mh-9", kind: "matriks-horizontal", tplNum: 9, tier: "hots", label: "Matriks Horizontal: A×B + C² = D" },
   { id: "pa-hots-mv-3", kind: "matriks-vertikal", tplNum: 3, tier: "hots", label: "Matriks Vertikal: r2×r3 + r1 = r4" },
   { id: "pa-hots-mv-5", kind: "matriks-vertikal", tplNum: 5, tier: "hots", label: "Matriks Vertikal: r1² ± r2 = r3" },
   { id: "pa-hots-mv-7", kind: "matriks-vertikal", tplNum: 7, tier: "hots", label: "Matriks Vertikal: r1×r4 = r2×r3" },

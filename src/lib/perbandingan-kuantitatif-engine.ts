@@ -404,6 +404,36 @@ const STANDARD_TEMPLATES: PkTemplate[] = [
       };
     },
   },
+  {
+    id: "pk-std-operasi-pecahan-xy",
+    label: "P vs Q: Jumlah vs Kali Pecahan",
+    generate: () => {
+      const c = pick([
+        { pExpr: "$\\frac{7}{4} + \\frac{5}{6}$", qExpr: "$\\frac{3}{2} \\times \\frac{7}{3}$", p: 31 / 12, q: 7 / 2, pStr: "31/12 (≈2,58)", qStr: "7/2 (3,5)" },
+        { pExpr: "$\\frac{2}{3} \\times \\frac{9}{4}$", qExpr: "$\\frac{3}{2} + \\frac{1}{6}$", p: 1.5, q: 5 / 3, pStr: "3/2 (1,5)", qStr: "5/3 (≈1,67)" },
+        { pExpr: "$\\frac{5}{8} + \\frac{1}{4}$", qExpr: "$\\frac{3}{4} \\times 2$", p: 0.875, q: 1.5, pStr: "7/8 (0,875)", qStr: "3/2 (1,5)" },
+        { pExpr: "$\\frac{5}{6} + \\frac{2}{3}$", qExpr: "$\\frac{3}{4} \\times 2$", p: 1.5, q: 1.5, pStr: "3/2 (1,5)", qStr: "3/2 (1,5)" },
+        { pExpr: "$\\frac{3}{2} + \\frac{3}{4}$", qExpr: "$\\frac{5}{3} \\times \\frac{6}{5}$", p: 2.25, q: 2, pStr: "9/4 (2,25)", qStr: "2" },
+        { pExpr: "$\\frac{4}{5} + \\frac{7}{10}$", qExpr: "$\\frac{3}{2} \\times 1$", p: 1.5, q: 1.5, pStr: "3/2 (1,5)", qStr: "3/2 (1,5)" },
+        { pExpr: "$\\frac{7}{3} + \\frac{1}{6}$", qExpr: "$\\frac{5}{4} \\times \\frac{8}{5}$", p: 2.5, q: 2, pStr: "5/2 (2,5)", qStr: "2" },
+      ]);
+      const rel = relationOf(c.p, c.q);
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-std-operasi-pecahan-xy",
+        topicLabel: "Perbandingan Kuantitatif · Pecahan",
+        prompt: "Bandingkan nilai P dan Q dari hasil operasi pecahan berikut.",
+        table: {
+          headers: ["P", "Q"],
+          rows: [[c.pExpr, c.qExpr]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `$P = ${c.pStr}$ dan $Q = ${c.qStr}$, sehingga ${rel === "gt" ? "P > Q" : rel === "lt" ? "P < Q" : "P = Q"}.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -839,6 +869,36 @@ const HOTS_TEMPLATES: PkTemplate[] = [
         },
       ];
       return pick(variants)();
+    },
+  },
+  {
+    id: "pk-hots-selisih-resiprokal",
+    label: "P vs Q: Selisih Pecahan Resiprokal",
+    generate: () => {
+      const a = pick([24, 30, 36, 42, 48, 54, 60]);
+      const b = a + pick([12, 16, 18, 24]);
+      const flip = Math.random() < 0.5;
+      const pExpr = flip
+        ? `$\\frac{1}{${b}} - \\frac{1}{${a}}$`
+        : `$\\frac{1}{${a}} - \\frac{1}{${b}}$`;
+      const qExpr = flip
+        ? `$\\frac{1}{${a}} - \\frac{1}{${b}}$`
+        : `$\\frac{1}{${b}} - \\frac{1}{${a}}$`;
+      const rel = flip ? "lt" : "gt";
+      const { options, correctKey } = buildPqOptions(rel);
+      return {
+        templateId: "pk-hots-selisih-resiprokal",
+        topicLabel: "Perbandingan Kuantitatif · Resiprokal",
+        prompt: "Manakah hubungan yang benar antara P dan Q tanpa perlu menghitung penyebut besar?",
+        table: {
+          headers: ["P", "Q"],
+          rows: [[pExpr, qExpr]],
+          direction: "horizontal",
+        },
+        options,
+        correctKey,
+        explanation: `Karena $${a} < ${b}$, maka $\\frac{1}{${a}} > \\frac{1}{${b}}$. Akibatnya $\\frac{1}{${a}} - \\frac{1}{${b}} > 0$ (positif) sedangkan $\\frac{1}{${b}} - \\frac{1}{${a}} < 0$ (negatif). Jadi ${rel === "gt" ? "P > Q" : "P < Q"}.`,
+      };
     },
   },
 ];

@@ -279,7 +279,7 @@ export function generateLevel1ConceptQuestion(forcedType?: number): GameQuestion
 export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion {
   const sub = sample(SUBJECTS);
   const prod = sample(PRODUCTS);
-  const type = forcedType ?? randInt(1, 8);
+  const type = forcedType ?? randInt(1, 9);
   // Target yang ditanyakan: "final" = kondisi akhir, "delta" = nilai naik/turun, "initial" = nilai awal 100%
   const target = sample(["final", "delta", "initial"] as const);
 
@@ -614,6 +614,33 @@ export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion
       tip = `Hitung cashback = ${pct}% × ${formatRupiah(totalBelanja)} = ${formatRupiah(rawCashback)}.\nKarena batas maksimal ${formatRupiah(cap)}, cashback berlaku = ${formatRupiah(cashback)}.\nBiaya efektif = ${formatRupiah(totalBelanja)} − ${formatRupiah(cashback)} = ${formatRupiah(effectivePay)}.`;
       break;
     }
+
+    case 9: {
+      // 9. CICILAN & UANG MUKA (DP)
+      const c = sample([
+        { total: 4000000, dpPct: 20, months: 4 },  // DP 800k, sisa 3.2jt / 4 = 800k
+        { total: 5000000, dpPct: 20, months: 5 },  // DP 1jt, sisa 4jt / 5 = 800k
+        { total: 6000000, dpPct: 25, months: 5 },  // DP 1.5jt, sisa 4.5jt / 5 = 900k
+        { total: 3600000, dpPct: 25, months: 6 },  // DP 900k, sisa 2.7jt / 6 = 450k
+        { total: 8000000, dpPct: 25, months: 6 },  // DP 2jt, sisa 6jt / 6 = 1jt
+        { total: 7500000, dpPct: 20, months: 6 },  // DP 1.5jt, sisa 6jt / 6 = 1jt
+        { total: 4500000, dpPct: 20, months: 6 },  // DP 900k, sisa 3.6jt / 6 = 600k
+      ]);
+      const dp = (c.total * c.dpPct) / 100;
+      const sisa = c.total - dp;
+      const cicilan = sisa / c.months;
+      const barang = sample(["ponsel", "laptop", "sepeda listrik", "kamera", "mesin cuci"]);
+      prompt = `${sub} berencana membeli sebuah ${barang} dengan cicilan tanpa bunga selama ${c.months} bulan. Jika uang muka yang dibayarkan sebesar ${formatRupiah(dp)} merupakan ${c.dpPct}% dari harga total barang, berapakah besar cicilan per bulan yang harus dibayar?`;
+      correctAnswer = formatRupiah(cicilan);
+      distractors = [
+        formatRupiah(Math.round(c.total / c.months)),
+        formatRupiah(cicilan + 100000),
+        formatRupiah(Math.max(100000, cicilan - 100000)),
+        formatRupiah(cicilan + 200000),
+      ];
+      tip = `Harga total = ${formatRupiah(dp)} ÷ ${c.dpPct / 100} = ${formatRupiah(c.total)}.\nSisa yang dicicil = ${formatRupiah(c.total)} − ${formatRupiah(dp)} = ${formatRupiah(sisa)}.\nCicilan per bulan = ${formatRupiah(sisa)} ÷ ${c.months} = ${formatRupiah(cicilan)}.`;
+      break;
+    }
   }
 
   const options = makeFourOptions(correctAnswer, distractors);
@@ -634,7 +661,7 @@ export function generateLevel2NominalQuestion(forcedType?: number): GameQuestion
 // =========================================================================
 
 export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuestion {
-  const pattern = forcedPattern ?? randInt(1, 16);
+  const pattern = forcedPattern ?? randInt(1, 17);
   const sub = sample(SUBJECTS);
 
   let prompt = "";
@@ -1010,27 +1037,73 @@ export function generateLevel3ComplexQuestion(forcedPattern?: number): GameQuest
       break;
     }
 
-    default: {
+    case 16: {
       // Pola 16: Break-Even Point (BEP) / Titik Impas
       const c = sample([
-        { fc: 2000000, vc: 15000, p: 25000 }, // margin 10k -> 200 unit
-        { fc: 3000000, vc: 20000, p: 35000 }, // margin 15k -> 200 unit
-        { fc: 2400000, vc: 12000, p: 20000 }, // margin 8k  -> 300 unit
-        { fc: 1800000, vc: 14000, p: 20000 }, // margin 6k  -> 300 unit
-        { fc: 4000000, vc: 30000, p: 50000 }, // margin 20k -> 200 unit
-        { fc: 3600000, vc: 18000, p: 30000 }, // margin 12k -> 300 unit
+        { fc: 2000000, vc: 15000, p: 25000 },
+        { fc: 3000000, vc: 20000, p: 35000 },
+        { fc: 2400000, vc: 12000, p: 20000 },
+        { fc: 1800000, vc: 14000, p: 20000 },
+        { fc: 4000000, vc: 30000, p: 50000 },
+        { fc: 3600000, vc: 18000, p: 30000 },
       ]);
       const margin = c.p - c.vc;
       const bep = c.fc / margin;
       prompt = `Sebuah usaha memiliki biaya tetap sebesar ${formatRupiah(c.fc)} per bulan. Biaya produksi variabel per unit adalah ${formatRupiah(c.vc)} dan harga jual per unit adalah ${formatRupiah(c.p)}. Minimal berapa unit produk yang harus terjual agar usaha mencapai titik impas (BEP)?`;
       correctAnswer = `${bep} unit`;
       distractors = [
-        `${Math.round(c.fc / c.p)} unit`, // Jebakan dibagi harga jual penuh
+        `${Math.round(c.fc / c.p)} unit`,
         `${bep + 50} unit`,
         `${Math.max(50, bep - 50)} unit`,
         `${bep + 100} unit`,
       ];
       tip = `Margin kontribusi per unit = Harga Jual − Biaya Variabel = ${formatRupiah(c.p)} − ${formatRupiah(c.vc)} = ${formatRupiah(margin)}.\nBEP = Biaya Tetap ÷ Margin = ${formatRupiah(c.fc)} ÷ ${formatRupiah(margin)} = ${bep} unit.`;
+      break;
+    }
+
+    default: {
+      // Pola 17: Kenaikan Harga Bertingkat & Harga Beli Satuan dari Total Jual + Untung
+      if (Math.random() < 0.5) {
+        const c = sample([
+          { p0: 250000, r1: 20, r2: 10 }, // 300k -> 330k
+          { p0: 350000, r1: 20, r2: 15 }, // 420k -> 483k
+          { p0: 400000, r1: 25, r2: 10 }, // 500k -> 550k
+          { p0: 500000, r1: 10, r2: 20 }, // 550k -> 660k
+          { p0: 300000, r1: 20, r2: 25 }, // 360k -> 450k
+          { p0: 600000, r1: 15, r2: 20 }, // 690k -> 828k
+        ]);
+        const p1 = (c.p0 * (100 + c.r1)) / 100;
+        const p2 = (p1 * (100 + c.r2)) / 100;
+        prompt = `Harga awal sebuah perangkat elektronik adalah ${formatRupiah(c.p0)}. Toko menaikkan harga sebesar ${c.r1}% pada bulan pertama, kemudian menaikkan lagi sebesar ${c.r2}% dari harga baru pada bulan kedua. Berapakah harga barang setelah kenaikan kedua?`;
+        correctAnswer = formatRupiah(p2);
+        distractors = [
+          formatRupiah((c.p0 * (100 + c.r1 + c.r2)) / 100),
+          formatRupiah(p1),
+          formatRupiah(p2 + 25000),
+          formatRupiah(Math.max(100000, p2 - 25000)),
+        ];
+        tip = `Kenaikan bertingkat dihitung berurutan (bukan dijumlahkan langsung):\nBulan 1 = ${formatRupiah(c.p0)} × ${(100 + c.r1) / 100} = ${formatRupiah(p1)}.\nBulan 2 = ${formatRupiah(p1)} × ${(100 + c.r2) / 100} = ${formatRupiah(p2)}.`;
+      } else {
+        const c = sample([
+          { qty: 2, buyEach: 2500000, profitPct: 20 }, // jual total 6jt
+          { qty: 3, buyEach: 400000, profitPct: 25 },  // jual total 1.5jt
+          { qty: 4, buyEach: 500000, profitPct: 15 },  // jual total 2.3jt
+          { qty: 2, buyEach: 800000, profitPct: 25 },  // jual total 2jt
+          { qty: 5, buyEach: 300000, profitPct: 20 },  // jual total 1.8jt
+          { qty: 4, buyEach: 250000, profitPct: 30 },  // jual total 1.3jt
+        ]);
+        const sellTotal = (c.qty * c.buyEach * (100 + c.profitPct)) / 100;
+        const sellEach = sellTotal / c.qty;
+        prompt = `Sebanyak ${c.qty} unit jaket yang sama dijual dengan harga total ${formatRupiah(sellTotal)} sehingga pedagang memperoleh keuntungan ${c.profitPct}%. Berapakah harga beli satu unit jaket tersebut?`;
+        correctAnswer = formatRupiah(c.buyEach);
+        distractors = [
+          formatRupiah(Math.round(sellEach * (1 - c.profitPct / 100))),
+          formatRupiah(sellEach),
+          formatRupiah(c.buyEach + 100000),
+          formatRupiah(Math.max(100000, c.buyEach - 100000)),
+        ];
+        tip = `Harga jual 1 unit = ${formatRupiah(sellTotal)} ÷ ${c.qty} = ${formatRupiah(sellEach)} (${100 + c.profitPct}% dari harga beli).\nHarga beli 1 unit = ${formatRupiah(sellEach)} ÷ ${(100 + c.profitPct) / 100} = ${formatRupiah(c.buyEach)}.`;
+      }
       break;
     }
   }
@@ -1095,6 +1168,7 @@ export const ARITMATIKA_TEMPLATE_META: AritmatikaTemplateMeta[] = [
   { id: "ar-std-l2-p6", level: 2, pattern: 6, difficulty: "standard", label: "Nominal: Bunga Bank Tunggal" },
   { id: "ar-std-l2-p7", level: 2, pattern: 7, difficulty: "standard", label: "Nominal: Satuan Lusin / Kodi" },
   { id: "ar-std-l2-p8", level: 2, pattern: 8, difficulty: "standard", label: "Nominal: Voucher & Cashback Bersyarat" },
+  { id: "as-std-cicilan-uang-muka", level: 2, pattern: 9, difficulty: "standard", label: "Nominal: Cicilan & Uang Muka (DP)" },
   // Level 3: Kasus Kompleks TIU SKD (HOTS)
   { id: "ar-hots-l3-p1", level: 3, pattern: 1, difficulty: "hots", label: "Multi-karung Bruto-Tara → Untung Bersih" },
   { id: "ar-hots-l3-p2", level: 3, pattern: 2, difficulty: "hots", label: "Selisih Bunga Dua Rekening" },
@@ -1112,6 +1186,7 @@ export const ARITMATIKA_TEMPLATE_META: AritmatikaTemplateMeta[] = [
   { id: "ar-hots-l3-p14", level: 3, pattern: 14, difficulty: "hots", label: "Margin Laba terhadap Harga Jual" },
   { id: "ar-hots-l3-p15", level: 3, pattern: 15, difficulty: "hots", label: "Markup Harga Label + Diskon" },
   { id: "ar-hots-l3-p16", level: 3, pattern: 16, difficulty: "hots", label: "Break-Even Point (BEP)" },
+  { id: "as-hots-kenaikan-bertingkat-unit", level: 3, pattern: 17, difficulty: "hots", label: "Kenaikan Bertingkat & Harga Beli Satuan" },
 ];
 
 export function generateAritmatikaByTemplateId(templateId: string): GameQuestion | null {

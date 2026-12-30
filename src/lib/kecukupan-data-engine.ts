@@ -425,6 +425,36 @@ const STANDARD_TEMPLATES: KdTemplate[] = [
       };
     },
   },
+  {
+    id: "kd-std-kelipatan-bilangan",
+    label: "Kecukupan Data: Kelipatan Bilangan Bulat",
+    generate: () => {
+      const k = pick([3, 4, 5, 6]);
+      const target = 2 * k;
+      const higher = 4 * k;
+      const swap = Math.random() < 0.5;
+      if (!swap) {
+        const { options, correctKey } = buildDsOptions("S2");
+        return {
+          templateId: "kd-std-kelipatan-bilangan",
+          topicLabel: "Kecukupan Data · Kelipatan",
+          prompt: `Apakah bilangan bulat positif $n$ merupakan kelipatan ${target}?\n(1) $n$ merupakan kelipatan ${k}.\n(2) $n$ merupakan kelipatan ${higher}.`,
+          options,
+          correctKey,
+          explanation: `Pernyataan (1) tidak cukup karena kelipatan ${k} belum tentu kelipatan ${target} (mis. $n = ${k}$). Pernyataan (2) cukup karena setiap kelipatan ${higher} pasti juga kelipatan ${target}.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("S1");
+      return {
+        templateId: "kd-std-kelipatan-bilangan",
+        topicLabel: "Kecukupan Data · Kelipatan",
+        prompt: `Apakah bilangan bulat positif $n$ merupakan kelipatan ${target}?\n(1) $n$ merupakan kelipatan ${higher}.\n(2) $n$ merupakan kelipatan ${k}.`,
+        options,
+        correctKey,
+        explanation: `Pernyataan (1) cukup karena setiap kelipatan ${higher} pasti merupakan kelipatan ${target}. Pernyataan (2) tidak cukup karena $n = ${k}$ bukan kelipatan ${target}.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -762,6 +792,46 @@ const HOTS_TEMPLATES: KdTemplate[] = [
         options,
         correctKey,
         explanation: `Nominal laba (2) dan harga beli (1) dibutuhkan bersama-sama untuk menghitung $\\frac{40.000}{200.000} \\times 100\\% = 20\\%$.`,
+      };
+    },
+  },
+  {
+    id: "kd-hots-perbandingan-positif-pq",
+    label: "Kecukupan Data: Apakah p > q? (Positif)",
+    generate: () => {
+      const mode = pick(["S1", "S2", "NEITHER"] as const);
+      const d = randInt(4, 12);
+      const s = randInt(16, 32);
+      if (mode === "S1") {
+        const { options, correctKey } = buildDsOptions("S1");
+        return {
+          templateId: "kd-hots-perbandingan-positif-pq",
+          topicLabel: "Kecukupan Data · Pertidaksamaan",
+          prompt: `Jika $p$ dan $q$ adalah bilangan positif, apakah $p > q$?\n(1) $p - q = ${d}$\n(2) $p + q = ${s}$`,
+          options,
+          correctKey,
+          explanation: `Dari (1), $p - q = ${d} > 0 \\implies p > q$ (pasti Ya, cukup). Dari (2), jumlah $p + q = ${s}$ tidak menentukan mana yang lebih besar.`,
+        };
+      }
+      if (mode === "S2") {
+        const { options, correctKey } = buildDsOptions("S2");
+        return {
+          templateId: "kd-hots-perbandingan-positif-pq",
+          topicLabel: "Kecukupan Data · Pertidaksamaan",
+          prompt: `Jika $p$ dan $q$ adalah bilangan positif, apakah $p > q$?\n(1) $p + q = ${s}$\n(2) $q - p = ${d}$`,
+          options,
+          correctKey,
+          explanation: `Dari (2), $q - p = ${d} > 0 \\implies q > p$, sehingga pertanyaan 'apakah $p > q$?' dapat dijawab pasti 'Tidak' (cukup). Pernyataan (1) saja tidak cukup.`,
+        };
+      }
+      const { options, correctKey } = buildDsOptions("NEITHER");
+      return {
+        templateId: "kd-hots-perbandingan-positif-pq",
+        topicLabel: "Kecukupan Data · Pertidaksamaan",
+        prompt: `Jika $p$ dan $q$ adalah bilangan positif, apakah $p > q$?\n(1) $p + q = ${s}$\n(2) $|p - q| = ${d}$`,
+        options,
+        correctKey,
+        explanation: `Dari (1) maupun (2) bersama-sama, kita hanya tahu selisihnya ${d}, tetapi tidak tahu apakah $p$ yang lebih besar atau $q$ yang lebih besar.`,
       };
     },
   },

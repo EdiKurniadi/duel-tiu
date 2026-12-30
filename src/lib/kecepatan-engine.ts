@@ -312,6 +312,45 @@ const STANDARD_TEMPLATES: KecepatanTemplate[] = [
       };
     },
   },
+  {
+    id: "kec-std-jam-berangkat-tiba",
+    generate: () => {
+      const [n1] = twoNames();
+      const c = pick([
+        { v: 6, durMin: 30 },   // 3 km
+        { v: 20, durMin: 15 },  // 5 km
+        { v: 24, durMin: 45 },  // 18 km
+        { v: 40, durMin: 45 },  // 30 km
+        { v: 36, durMin: 30 },  // 18 km
+        { v: 48, durMin: 15 },  // 12 km
+        { v: 32, durMin: 45 },  // 24 km
+        { v: 50, durMin: 90 },  // 75 km
+        { v: 60, durMin: 45 },  // 45 km
+        { v: 44, durMin: 30 },  // 22 km
+      ]);
+      const place = pick([
+        ["rumah", "kantor"],
+        ["pasar", "rumah"],
+        ["rumah", "taman"],
+        ["terminal", "stasiun"],
+        ["kampus", "perpustakaan"],
+      ]);
+      const startTotal = pick([7, 8, 9, 10, 11]) * 60 + pick([0, 15, 30]);
+      const arriveTotal = startTotal + c.durMin;
+      const dist = (c.v * c.durMin) / 60;
+      const { options, correctKey } = buildCleanNumericOptions(
+        dist, [-4, -3, -2, -1, 1, 2, 3, 4], (n) => `${n} km`
+      );
+      return {
+        templateId: "kec-std-jam-berangkat-tiba",
+        topicLabel: "Kecepatan · Dari Jam Berangkat & Tiba",
+        prompt: `${n1} berangkat dari ${place[0]} ke ${place[1]} pukul ${formatClock(startTotal)} dengan kecepatan rata-rata ${c.v} km/jam dan tiba pukul ${formatClock(arriveTotal)}. Berapakah jarak dari ${place[0]} ke ${place[1]}?`,
+        options,
+        correctKey,
+        explanation: `Lama perjalanan = ${c.durMin} menit = ${c.durMin / 60} jam. Jarak = kecepatan × waktu = ${c.v} × ${c.durMin / 60} = ${dist} km.`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -622,6 +661,42 @@ const HOTS_TEMPLATES: KecepatanTemplate[] = [
         options,
         correctKey,
         explanation: `Ubah ke m/detik: ${v1Kmh} → ${v1Ms} m/d dan ${v2Kmh} → ${v2Ms} m/d (jumlah ${v1Ms + v2Ms} m/d). Total panjang = ${c.l1} + ${c.l2} = ${totalL} m. Waktu = ${totalL} ÷ ${v1Ms + v2Ms} = ${sec} detik.`,
+      };
+    },
+  },
+  {
+    id: "kec-hots-jalan-kaki-vs-sepeda",
+    generate: () => {
+      const c = pick([
+        { tWalk: 60, k: 6, vBike: 18 }, // tBike = 10 mnt = 1/6 jam => dist = 3 km, vWalk = 3 km/jam
+        { tWalk: 50, k: 5, vBike: 24 }, // tBike = 10 mnt = 1/6 jam => dist = 4 km, vWalk = 4.8 (skip ask walk)
+        { tWalk: 60, k: 4, vBike: 16 }, // tBike = 15 mnt = 1/4 jam => dist = 4 km, vWalk = 4 km/jam
+        { tWalk: 90, k: 3, vBike: 18 }, // tBike = 30 mnt = 1/2 jam => dist = 9 km, vWalk = 6 km/jam
+        { tWalk: 80, k: 4, vBike: 15 }, // tBike = 20 mnt = 1/3 jam => dist = 5 km
+        { tWalk: 75, k: 5, vBike: 20 }, // tBike = 15 mnt = 1/4 jam => dist = 5 km, vWalk = 4 km/jam
+        { tWalk: 90, k: 6, vBike: 24 }, // tBike = 15 mnt = 1/4 jam => dist = 6 km, vWalk = 4 km/jam
+      ]);
+      const tBike = c.tWalk / c.k;
+      const dist = (c.vBike * tBike) / 60;
+      const vWalkInt = (dist * 60) / c.tWalk;
+      const canAskWalk = Number.isInteger(vWalkInt);
+      const askDist = !canAskWalk || Math.random() < 0.6;
+      const ans = askDist ? dist : vWalkInt;
+      const unit = askDist ? "km" : "km/jam";
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-3, -2, -1, 1, 2, 3, 4], (n) => `${n} ${unit}`
+      );
+      return {
+        templateId: "kec-hots-jalan-kaki-vs-sepeda",
+        topicLabel: "Kecepatan · Jalan Kaki vs Sepeda",
+        prompt: askDist
+          ? `Jarak antara rumah dan taman dapat ditempuh dalam waktu ${c.tWalk} menit dengan berjalan kaki, dan ${c.k} kali lebih cepat jika naik sepeda. Jika kecepatan bersepeda adalah ${c.vBike} km/jam, berapakah jarak rumah ke taman?`
+          : `Jarak antara rumah dan taman dapat ditempuh dalam waktu ${c.tWalk} menit dengan berjalan kaki, dan ${c.k} kali lebih cepat jika naik sepeda. Jika kecepatan bersepeda adalah ${c.vBike} km/jam, berapakah kecepatan berjalan kaki?`,
+        options,
+        correctKey,
+        explanation: askDist
+          ? `Waktu naik sepeda = ${c.tWalk} ÷ ${c.k} = ${tBike} menit = 1/${60 / tBike} jam. Jarak = ${c.vBike} × 1/${60 / tBike} = ${dist} km.`
+          : `Karena sepeda ${c.k} kali lebih cepat, kecepatan jalan kaki = ${c.vBike} ÷ ${c.k} = ${vWalkInt} km/jam.`,
       };
     },
   },

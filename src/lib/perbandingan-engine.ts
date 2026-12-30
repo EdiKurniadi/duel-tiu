@@ -774,7 +774,8 @@ type PerbandinganHotsKind =
   | "pakan-bertahap"
   | "rasio-uang-transfer"
   | "proyek-ganti-jam"
-  | "kerja-bergantian";
+  | "kerja-bergantian"
+  | "pekerja-tambah-kurang";
 
 function generatePerbandinganStdExtra(templateId: string): GameQuestion | null {
   if (templateId === "pb-std-skala-peta") {
@@ -988,6 +989,34 @@ function generatePerbandinganStdExtra(templateId: string): GameQuestion | null {
     };
   }
 
+  if (templateId === "prb-std-mesin-cetak-waktu") {
+    const c = sample([
+      { m1: 2, m2: 4, t1: 20, sheets: 600 },
+      { m1: 3, m2: 6, t1: 24, sheets: 1200 },
+      { m1: 2, m2: 5, t1: 30, sheets: 1000 },
+      { m1: 4, m2: 6, t1: 18, sheets: 800 },
+      { m1: 3, m2: 5, t1: 25, sheets: 750 },
+      { m1: 2, m2: 6, t1: 36, sheets: 900 },
+      { m1: 4, m2: 8, t1: 16, sheets: 1500 },
+    ]);
+    const t2 = (c.m1 * c.t1) / c.m2;
+    const correct = `${t2} menit`;
+    return {
+      id: `prb-std-mesin-cetak-waktu-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Sebanyak ${c.m1} mesin cetak identik dapat mencetak ${formatNumber(c.sheets)} lembar dokumen dalam waktu ${c.t1} menit. Berapa menit waktu yang dibutuhkan jika digunakan ${c.m2} mesin yang sama untuk mencetak jumlah lembar tersebut?`,
+      subtext: "Berbalik Nilai · Mesin Cetak",
+      options: makeFourOptions(correct, [
+        `${t2 + 3} menit`,
+        `${Math.max(2, t2 - 3)} menit`,
+        `${t2 + 5} menit`,
+        `${Math.round((c.m2 * c.t1) / c.m1)} menit`,
+      ]),
+      correctAnswer: correct,
+      tip: `Perbandingan berbalik nilai: ${c.m1} × ${c.t1} = ${c.m2} × t → t = (${c.m1} × ${c.t1}) ÷ ${c.m2} = ${t2} menit.`,
+    };
+  }
+
   return null;
 }
 
@@ -1016,6 +1045,7 @@ function generatePerbandinganHotsQuestion(
       "rasio-uang-transfer",
       "proyek-ganti-jam",
       "kerja-bergantian",
+      "pekerja-tambah-kurang",
     ] as PerbandinganHotsKind[]);
   }
 
@@ -1047,6 +1077,44 @@ function generatePerbandinganHotsQuestion(
       ]),
       correctAnswer: correct,
       tip: `Laju gabungan = 1/${p.t1} + 1/${p.t2} = ${p.t1 + p.t2}/${p.t1 * p.t2}. Waktu bersama = (${p.t1} × ${p.t2}) ÷ (${p.t1} + ${p.t2}) = ${p.comb} hari.`,
+    };
+  }
+
+  if (kind === "pekerja-tambah-kurang") {
+    const c = sample([
+      { w1: 6, d1: 36, delta: 3, isAdd: true },
+      { w1: 8, d1: 24, delta: 4, isAdd: true },
+      { w1: 10, d1: 24, delta: 2, isAdd: false },
+      { w1: 12, d1: 18, delta: 3, isAdd: false },
+      { w1: 9, d1: 20, delta: 3, isAdd: true },
+      { w1: 15, d1: 16, delta: 5, isAdd: true },
+      { w1: 12, d1: 25, delta: 2, isAdd: false },
+    ]);
+    const w2 = c.isAdd ? c.w1 + c.delta : c.w1 - c.delta;
+    const d2 = (c.w1 * c.d1) / w2;
+    const diffDays = Math.abs(c.d1 - d2);
+    const askDiff = Math.random() < 0.55;
+    const actionText = c.isAdd
+      ? `ditambah ${c.delta} pekerja lagi`
+      : `dikurangi ${c.delta} pekerja`;
+    const ans = askDiff ? diffDays : d2;
+    const correct = `${ans} hari`;
+    const qText = askDiff
+      ? `berapa hari ${c.isAdd ? "lebih cepat" : "lebih lama"} pekerjaan tersebut selesai dibanding rencana semula?`
+      : `dalam berapa hari pekerjaan tersebut dapat diselesaikan?`;
+    return {
+      id: `prb-hots-pekerja-tambah-kurang-${Math.random().toString(36).slice(2, 8)}`,
+      kind: "berbalik",
+      prompt: `Suatu proyek dapat diselesaikan oleh ${c.w1} pekerja dalam waktu ${c.d1} hari. Jika jumlah pekerja ${actionText}, ${qText}`,
+      subtext: "Berbalik Nilai · Perubahan Pekerja",
+      options: makeFourOptions(correct, [
+        `${ans + 2} hari`,
+        `${Math.max(1, ans - 2)} hari`,
+        `${ans + 4} hari`,
+        `${askDiff ? d2 : diffDays} hari`,
+      ]),
+      correctAnswer: correct,
+      tip: `Total beban kerja = ${c.w1} × ${c.d1} = ${c.w1 * c.d1} pekerja-hari. Pekerja baru = ${w2} orang → waktu baru = ${c.w1 * c.d1} ÷ ${w2} = ${d2} hari (selisih ${diffDays} hari).`,
     };
   }
 
@@ -1482,6 +1550,7 @@ export const PERBANDINGAN_TEMPLATE_META: {
   { id: "pb-std-pakan-ternak", difficulty: "standard", label: "Berbalik Nilai: Stok Pakan Ternak" },
   { id: "pb-std-pekerja-hari", difficulty: "standard", label: "Berbalik Nilai: Tambahan Pekerja" },
   { id: "pb-std-bagi-uang-3", difficulty: "standard", label: "Pembagian Anggaran Rasio 3 Pos" },
+  { id: "prb-std-mesin-cetak-waktu", difficulty: "standard", label: "Berbalik Nilai: Mesin Cetak & Waktu" },
   { id: "pb-hots-proyek", difficulty: "hots", label: "Proyek Terhenti (Tambahan Pekerja)" },
   { id: "pb-hots-campuran3", difficulty: "hots", label: "Perbandingan Gabungan 3 Variabel" },
   { id: "pb-hots-berantai3", difficulty: "hots", label: "Rasio Berantai 3 Objek Beda Skala" },
@@ -1492,6 +1561,7 @@ export const PERBANDINGAN_TEMPLATE_META: {
   { id: "pb-hots-rasio-uang-transfer", difficulty: "hots", label: "Transfer Uang Mengubah Rasio" },
   { id: "pb-hots-proyek-ganti-jam", difficulty: "hots", label: "Proyek 3 Variabel (Jam/Hari)" },
   { id: "pb-hots-kerja-bergantian", difficulty: "hots", label: "Kerja Bergantian (A lalu A+B)" },
+  { id: "prb-hots-pekerja-tambah-kurang", difficulty: "hots", label: "Perubahan Pekerja & Selisih Waktu" },
 ];
 
 export function generatePerbandinganByTemplateId(templateId: string): GameQuestion | null {
@@ -1510,5 +1580,6 @@ export function generatePerbandinganByTemplateId(templateId: string): GameQuesti
   if (templateId === "pb-hots-rasio-uang-transfer") return generatePerbandinganHotsQuestion("all", "rasio-uang-transfer");
   if (templateId === "pb-hots-proyek-ganti-jam") return generatePerbandinganHotsQuestion("all", "proyek-ganti-jam");
   if (templateId === "pb-hots-kerja-bergantian") return generatePerbandinganHotsQuestion("all", "kerja-bergantian");
+  if (templateId === "prb-hots-pekerja-tambah-kurang") return generatePerbandinganHotsQuestion("all", "pekerja-tambah-kurang");
   return null;
 }

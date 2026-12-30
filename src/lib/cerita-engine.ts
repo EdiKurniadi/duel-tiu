@@ -278,6 +278,31 @@ const STANDARD_TEMPLATES: CeritaTemplate[] = [
       };
     },
   },
+  {
+    id: "crt-std-kerja-bersama-multi-unit",
+    generate: () => {
+      const c = pick([
+        { u1: 1, t1: 8, u2: 2, t2: 16, target: 3, ans: 12 },   // 1/8 + 1/8 = 1/4 per hari => 3 unit = 12 hari
+        { u1: 1, t1: 6, u2: 2, t2: 24, target: 4, ans: 16 },   // 1/6 + 1/12 = 1/4 => 4 unit = 16 hari
+        { u1: 2, t1: 10, u2: 3, t2: 10, target: 5, ans: 10 },  // 1/5 + 3/10 = 1/2 => 5 unit = 10 hari
+        { u1: 1, t1: 4, u2: 1, t2: 12, target: 3, ans: 9 },    // 1/4 + 1/12 = 1/3 => 3 unit = 9 hari
+        { u1: 2, t1: 12, u2: 3, t2: 12, target: 5, ans: 12 },  // 1/6 + 1/4 = 5/12 => 5 unit = 12 hari
+        { u1: 1, t1: 10, u2: 2, t2: 10, target: 6, ans: 20 },  // 1/10 + 2/10 = 3/10 => 6 unit = 20 hari
+      ]);
+      const obj = pick(["lukisan", "modul", "rak buku", "meja belajar", "spanduk"]);
+      const { options, correctKey } = buildCleanNumericOptions(
+        c.ans, [-4, -3, -2, 2, 3, 4, 6], (x) => `${x} hari`
+      );
+      return {
+        templateId: "crt-std-kerja-bersama-multi-unit",
+        topicLabel: "Soal Cerita · Kerja Bersama Multi-Unit",
+        prompt: `Tina dapat menyelesaikan ${c.u1} ${obj} dalam ${c.t1} hari, sedangkan Rina dapat menyelesaikan ${c.u2} ${obj} dalam ${c.t2} hari. Jika keduanya bekerja bersama-sama, berapa hari yang dibutuhkan untuk menyelesaikan ${c.target} ${obj}?`,
+        options,
+        correctKey,
+        explanation: `Laju Tina = ${c.u1}/${c.t1} per hari dan laju Rina = ${c.u2}/${c.t2} per hari. Total laju bersama untuk 1 ${obj} menghasilkan waktu ${c.target} ${obj} = ${c.ans} hari.`,
+      };
+    },
+  },
 ];
 
 function factorial(n: number): number {
@@ -584,6 +609,39 @@ const HOTS_TEMPLATES: CeritaTemplate[] = [
         options,
         correctKey,
         explanation: `Volume = (${c.p}×${c.l}×${c.t}) ÷ 1.000 = ${volL} liter. Debit bersih = ${c.rIn} − ${c.rOut} = ${netRate} liter/menit. Waktu = ${volL} ÷ ${netRate} = ${mins} menit.`,
+      };
+    },
+  },
+  {
+    id: "crt-hots-stabilitas-data-rentang",
+    generate: () => {
+      const names = ["Arif", "Budi", "Citra", "Dedi"];
+      const winIdx = randInt(0, 3);
+      const ranges = [20, 30, 40, 50];
+      const baseVals = names.map(() => randInt(32, 52) * 10);
+      const rows = names.map((nm, i) => {
+        const span = i === winIdx ? ranges[0] : ranges[1 + ((i + winIdx) % 3)];
+        const b = baseVals[i];
+        const vals = [b, b + Math.round(span * 0.4), b + Math.round(span * 0.2), b + span];
+        return { name: nm, vals, span };
+      });
+      const winner = rows[winIdx];
+      const { options, correctKey } = buildFourOptions(
+        winner.name,
+        names.filter((n) => n !== winner.name)
+      );
+      const tableText = rows
+        .map((r) => `${r.name}: ${r.vals.join(", ")}`)
+        .join(" | ");
+      return {
+        templateId: "crt-hots-stabilitas-data-rentang",
+        topicLabel: "Soal Cerita · Stabilitas Data",
+        prompt: `Berikut data pengeluaran 4 bulan (dalam ribu rupiah) milik empat pegawai:\n${tableText}\nSiapakah yang memiliki pengeluaran paling stabil (selisih nilai tertinggi dan terendah paling kecil)?`,
+        options,
+        correctKey,
+        explanation: `Hitung rentang (maks − min): ${rows
+          .map((r) => `${r.name} = ${r.span}`)
+          .join(", ")}. Rentang terkecil adalah milik ${winner.name} (${winner.span}), sehingga paling stabil.`,
       };
     },
   },

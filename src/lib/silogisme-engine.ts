@@ -313,6 +313,81 @@ const STANDARD_TEMPLATES: SilogismeTemplate[] = [
       };
     },
   },
+  {
+    id: "sil-std-modus-tollens-proses",
+    generate: () => {
+      const sc = pick([
+        {
+          obj: "tas produksi",
+          proc: "melewati proses penjahitan dan finishing",
+          check: "dilakukan pengecekan kualitas",
+          item: "Tas yang diproduksi hari ini",
+          notCheck: "belum dicek kualitasnya",
+          ans: "Tas yang diproduksi hari ini belum melewati proses penjahitan dan finishing.",
+          wrong1: "Tas yang diproduksi hari ini sudah melewati tahap finishing.",
+          wrong2: "Sebagian tas yang belum dicek kualitasnya sudah siap kirim.",
+          wrong3: "Tas yang diproduksi hari ini hanya melewati proses penjahitan.",
+        },
+        {
+          obj: "berkas pelamar",
+          proc: "lolos seleksi administrasi",
+          check: "menerima kartu ujian SKD",
+          item: "Berkas milik Rina",
+          notCheck: "belum menerima kartu ujian SKD",
+          ans: "Berkas milik Rina belum lolos seleksi administrasi.",
+          wrong1: "Berkas milik Rina pasti sedang dicetak kartu ujiannya.",
+          wrong2: "Rina pasti tetap mengikuti ujian SKD gelombang kedua.",
+          wrong3: "Sebagian berkas yang belum mendapat kartu ujian sudah lolos administrasi.",
+        },
+        {
+          obj: "produk pangan",
+          proc: "lulus uji laboratorium BPOM",
+          check: "ditempeli label izin edar resmi",
+          item: "Sampel produk kemasan X",
+          notCheck: "belum memiliki label izin edar resmi",
+          ans: "Sampel produk kemasan X belum lulus uji laboratorium BPOM.",
+          wrong1: "Sampel produk kemasan X sudah lulus uji laboratorium namun kehabisan label.",
+          wrong2: "Produk kemasan X boleh diedarkan secara terbatas.",
+          wrong3: "Semua produk yang belum berlabel sudah diuji ulang.",
+        },
+        {
+          obj: "laporan anggaran",
+          proc: "selesai direviu inspektorat",
+          check: "memperoleh tanda tangan pengesahan",
+          item: "Laporan anggaran triwulan III",
+          notCheck: "belum memperoleh tanda tangan pengesahan",
+          ans: "Laporan anggaran triwulan III belum selesai direviu inspektorat.",
+          wrong1: "Laporan anggaran triwulan III sudah selesai direviu inspektorat.",
+          wrong2: "Laporan anggaran triwulan III pasti ditolak permanen.",
+          wrong3: "Sebagian laporan yang belum disahkan sudah selesai direviu.",
+        },
+        {
+          obj: "peserta pelatihan",
+          proc: "menyelesaikan seluruh modul wajib",
+          check: "diterbitkan sertifikat kelulusan",
+          item: "Dodi",
+          notCheck: "belum diterbitkan sertifikat kelulusan",
+          ans: "Dodi belum menyelesaikan seluruh modul wajib.",
+          wrong1: "Dodi sudah menyelesaikan seluruh modul wajib namun sertifikatnya hilang.",
+          wrong2: "Dodi pasti tidak mengikuti pelatihan sejak awal.",
+          wrong3: "Dodi telah lulus dengan nilai minimum.",
+        },
+      ]);
+      const { options, correctKey } = buildFourOptions(sc.ans, [
+        sc.wrong1,
+        sc.wrong2,
+        sc.wrong3,
+      ]);
+      return {
+        templateId: "sil-std-modus-tollens-proses",
+        topicLabel: "Silogisme · Modus Tollens",
+        prompt: `Semua ${sc.obj} yang sudah ${sc.proc} pasti ${sc.check}. ${sc.item} ${sc.notCheck}. Berdasarkan kedua pernyataan tersebut, simpulan yang tepat adalah ...`,
+        options,
+        correctKey,
+        explanation: `Gunakan Modus Tollens: P → Q dan ¬Q, maka ¬P. Karena ${sc.item.toLowerCase()} ${sc.notCheck}, maka simpulan pastinya adalah "${sc.ans}".`,
+      };
+    },
+  },
 ];
 
 const HOTS_TEMPLATES: SilogismeTemplate[] = [
@@ -542,6 +617,58 @@ const HOTS_TEMPLATES: SilogismeTemplate[] = [
         options,
         correctKey,
         explanation: `"Tidak ada B yang bukan C" setara dengan "Semua B pasti C". Rantai premis: sebagian D → A → B → C, sehingga "${correct}".`,
+      };
+    },
+  },
+  {
+    id: "sil-hots-evaluasi-dua-argumen",
+    generate: () => {
+      const sc = pick([
+        {
+          a1: "Digitalisasi antrean rumah sakit dapat mengurangi waktu tunggu pasien karena pasien memperoleh jadwal kedatangan sebelum tiba di lokasi.",
+          a2: "Efektivitas antrean digital tetap bergantung pada ketersediaan jaringan internet dan pendampingan bagi pasien lanjut usia.",
+          ans: "Argumen 2 tidak membantah Argumen 1, melainkan menambahkan syarat pendukung agar manfaatnya optimal.",
+          w1: "Argumen 1 dan Argumen 2 saling bertentangan secara langsung.",
+          w2: "Argumen 2 membuktikan bahwa digitalisasi antrean selalu gagal diterapkan.",
+          w3: "Argumen 1 menyatakan bahwa pasien lanjut usia tidak memerlukan jadwal kedatangan.",
+          exp: "Argumen 1 menjelaskan manfaat digitalisasi, sedangkan Argumen 2 menyebutkan faktor syarat pelaksanaannya. Keduanya tidak bertentangan, justru saling melengkapi.",
+        },
+        {
+          a1: "Penambahan jalur sepeda dapat mengurangi kemacetan kota apabila sebagian pengguna kendaraan pribadi beralih menggunakan sepeda.",
+          a2: "Pembangunan jalur sepeda selalu menurunkan kemacetan di seluruh kota tanpa memandang kebiasaan transportasi warganya.",
+          ans: "Argumen 2 mengabaikan syarat bersyarat yang diajukan Argumen 1 sehingga keduanya bertentangan dalam cakupan klaim.",
+          w1: "Argumen 1 dan Argumen 2 memiliki kekuatan pembuktian dan syarat yang identik.",
+          w2: "Argumen 1 memperkuat klaim mutlak pada Argumen 2.",
+          w3: "Kedua argumen sama-sama menyatakan jalur sepeda tidak berguna.",
+          exp: "Argumen 1 bersyarat ('apabila warga beralih'), sedangkan Argumen 2 membuat klaim mutlak ('selalu tanpa memandang kebiasaan'). Perbedaan klaim ini menimbulkan pertentangan logis.",
+        },
+        {
+          a1: "Pelatihan keamanan siber dapat menekan risiko kebocoran data akibat kelalaian pegawai dalam membuka surel mencurigakan.",
+          a2: "Penerapan autentikasi dua faktor juga penting untuk melindungi akun kedinasan meskipun kata sandi pegawai bocor.",
+          ans: "Kedua argumen saling melengkapi karena membahas dua lapisan perlindungan yang berbeda.",
+          w1: "Argumen 2 membantah manfaat pelatihan keamanan siber pada Argumen 1.",
+          w2: "Argumen 1 menyimpulkan autentikasi dua faktor tidak diperlukan lagi.",
+          w3: "Kedua argumen saling bertentangan karena berbeda istilah teknis.",
+          exp: "Argumen 1 menekankan aspek kompetensi manusia, sementara Argumen 2 menekankan perlindungan teknis akun. Keduanya saling melengkapi.",
+        },
+        {
+          a1: "Penambahan jumlah petugas loket front office akan mempercepat waktu tunggu pemohon di ruang pelayanan publik.",
+          a2: "Kecepatan layanan publik tidak hanya ditentukan oleh jumlah petugas, tetapi juga oleh penyederhanaan prosedur dan kesiapan sistem digital.",
+          ans: "Argumen 2 memperluas sudut pandang Argumen 1 dengan menegaskan adanya faktor lain yang turut memengaruhi hasil.",
+          w1: "Argumen 2 menyatakan penambahan petugas selalu memperlambat layanan.",
+          w2: "Argumen 1 dan Argumen 2 sama-sama menolak penggunaan sistem digital.",
+          w3: "Argumen 1 secara tegas melarang penyederhanaan prosedur layanan.",
+          exp: "Argumen 2 tidak meniadakan peran jumlah petugas ('tidak hanya ditentukan oleh...'), melainkan menekankan faktor tambahan agar layanan benar-benar cepat.",
+        },
+      ]);
+      const { options, correctKey } = buildFourOptions(sc.ans, [sc.w1, sc.w2, sc.w3]);
+      return {
+        templateId: "sil-hots-evaluasi-dua-argumen",
+        topicLabel: "Penalaran Logis · Evaluasi Dua Argumen",
+        prompt: `Argumen 1: ${sc.a1}\nArgumen 2: ${sc.a2}\nPernyataan evaluasi yang paling tepat adalah ...`,
+        options,
+        correctKey,
+        explanation: sc.exp,
       };
     },
   },

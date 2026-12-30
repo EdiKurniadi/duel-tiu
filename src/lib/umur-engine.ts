@@ -267,6 +267,37 @@ const STANDARD_TEMPLATES: UmurTemplate[] = [
       };
     },
   },
+  {
+    id: "umr-std-selisih-tahun-bulan",
+    generate: () => {
+      const [n1, n2] = distinctNames(2);
+      const y1 = randInt(1, 3);
+      const m1 = randInt(2, 10);
+      const addM = randInt(6, 18);
+      const total1 = y1 * 12 + m1;
+      const total2 = total1 + addM;
+      const y2 = Math.floor(total2 / 12);
+      const m2 = total2 % 12;
+      const fmtYM = (y: number, m: number) =>
+        m === 0 ? `${y} tahun` : `${y} tahun ${m} bulan`;
+      const askMonths = Math.random() < 0.55;
+      const { options, correctKey } = askMonths
+        ? buildCleanNumericOptions(addM, [-4, -3, -2, -1, 1, 2, 3, 4], (x) => `${x} bulan`)
+        : buildCleanNumericOptions(
+            addM,
+            [-5, -3, -2, 2, 3, 5],
+            (x) => fmtYM(Math.floor(x / 12), x % 12)
+          );
+      return {
+        templateId: "umr-std-selisih-tahun-bulan",
+        topicLabel: "Umur · Selisih Tahun & Bulan",
+        prompt: `Masa kerja ${n1} adalah ${fmtYM(y1, m1)}, sedangkan masa kerja ${n2} adalah ${fmtYM(y2, m2)}. Berapakah selisih masa kerja keduanya?`,
+        options,
+        correctKey,
+        explanation: `Ubah ke bulan: ${n1} = ${y1}×12 + ${m1} = ${total1} bulan, ${n2} = ${y2}×12 + ${m2} = ${total2} bulan. Selisih = ${total2} − ${total1} = ${addM} bulan (${fmtYM(Math.floor(addM / 12), addM % 12)}).`,
+      };
+    },
+  },
 ];
 
 // =========================================================================
@@ -557,6 +588,37 @@ const HOTS_TEMPLATES: UmurTemplate[] = [
         options,
         correctKey,
         explanation: `Jumlah umur sekarang = ${sumFut} − 3(${tFut}) = ${sumNow} tahun. Total rasio = ${r1 + r2 + r3} → 1 bagian = ${mult} tahun. Umur ${n2} sekarang = ${aFut} tahun, sehingga ${askPast} tahun lalu = ${ans} tahun.`,
+      };
+    },
+  },
+  {
+    id: "umr-hots-tiga-orang-dua-periode",
+    generate: () => {
+      const [n1, n2, n3] = distinctNames(3);
+      const [p, q] = pick([[2, 4], [3, 5], [2, 6], [4, 6], [3, 7]]);
+      const mult = randInt(3, 5);
+      const kPast = randInt(3, 6);
+      const aPast = p * mult;
+      const bPast = q * mult;
+      const aNow = aPast + kPast;
+      const bNow = bPast + kPast;
+      const sumNowAB = aNow + bNow;
+      const avgNowAB = sumNowAB / 2; // selalu bulat karena p+q genap
+      const d = randInt(3, 8);
+      const isOlder = Math.random() < 0.6;
+      const cNow = isOlder ? avgNowAB + d : avgNowAB - d;
+      const mFut = randInt(3, 7);
+      const ans = cNow + mFut;
+      const { options, correctKey } = buildCleanNumericOptions(
+        ans, [-6, -4, -2, 2, 4, 6], (x) => `${x} tahun`
+      );
+      return {
+        templateId: "umr-hots-tiga-orang-dua-periode",
+        topicLabel: "Umur · Rata-rata & Rasio 3 Orang",
+        prompt: `${kPast} tahun lalu perbandingan umur ${n1} dan ${n2} adalah ${p} : ${q}, dan jumlah umur mereka sekarang adalah ${sumNowAB} tahun. Jika umur ${n3} sekarang ${d} tahun lebih ${isOlder ? "tua" : "muda"} dari rata-rata umur ${n1} dan ${n2} sekarang, berapakah umur ${n3} ${mFut} tahun yang akan datang?`,
+        options,
+        correctKey,
+        explanation: `Jumlah umur ${n1}+${n2} ${kPast} tahun lalu = ${sumNowAB} − ${2 * kPast} = ${aPast + bPast}. Rata-rata umur ${n1} & ${n2} sekarang = ${sumNowAB} ÷ 2 = ${avgNowAB} tahun. Umur ${n3} sekarang = ${avgNowAB} ${isOlder ? "+" : "−"} ${d} = ${cNow} tahun → ${mFut} tahun lagi = ${ans} tahun.`,
       };
     },
   },

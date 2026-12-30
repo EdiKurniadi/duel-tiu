@@ -467,6 +467,45 @@ const STANDARD_TEMPLATES: PdpTemplate[] = [
     },
   },
   {
+    id: "pd-std-campuran-kurung",
+    label: "Pecahan Campuran − Perkalian Kurung",
+    generate: () => {
+      const c = pick([
+        { w: 4, p: 1, q: 6, r: 5, s: 3, u: 3, v: 2 },
+        { w: 3, p: 1, q: 2, r: 2, s: 3, u: 2, v: 4 },
+        { w: 5, p: 1, q: 3, r: 4, s: 5, u: 3, v: 6 },
+        { w: 2, p: 3, q: 4, r: 3, s: 5, u: 4, v: 12 },
+        { w: 4, p: 2, q: 5, r: 3, s: 4, u: 3, v: 15 },
+        { w: 3, p: 2, q: 3, r: 4, s: 9, u: 2, v: 4 },
+        { w: 5, p: 1, q: 4, r: 3, s: 2, u: 2, v: 3 },
+        { w: 4, p: 1, q: 2, r: 6, s: 5, u: 4, v: 12 },
+      ]);
+      const left = normFrac(c.w * c.q + c.p, c.q);
+      const inside = fAdd(normFrac(1, c.u), normFrac(1, c.v));
+      const prod = fMul(normFrac(c.r, c.s), inside);
+      const ans = fSub(left, prod);
+      const { options, correctKey } = buildDistinctFracOptions(
+        ans,
+        [
+          fAdd(ans, normFrac(1, c.q)),
+          fSub(ans, normFrac(1, c.q)),
+          fAdd(ans, normFrac(1, 2)),
+          fSub(ans, normFrac(1, 2)),
+          fAdd(ans, normFrac(1, 1)),
+        ],
+        true
+      );
+      return {
+        templateId: "pd-std-campuran-kurung",
+        topicLabel: "Hitung Cepat · Pecahan & Kurung",
+        prompt: `Hasil dari $${c.w}\\frac{${c.p}}{${c.q}} - \\frac{${c.r}}{${c.s}} \\times \\left(\\frac{1}{${c.u}} + \\frac{1}{${c.v}}\\right) = \\dots$`,
+        options,
+        correctKey,
+        explanation: `Hitung dalam kurung dulu: $\\frac{1}{${c.u}} + \\frac{1}{${c.v}} = ${fmtFracLatex(inside).replace(/\$/g, "")}$. Lalu kalikan dengan $\\frac{${c.r}}{${c.s}}$ menjadi ${fmtFracLatex(prod)}. Terakhir kurangkan dari $${c.w}\\frac{${c.p}}{${c.q}} = ${fmtFracLatex(left).replace(/\$/g, "")}$ → ${fmtFracLatex(ans, true)}.`,
+      };
+    },
+  },
+  {
     id: "pdp-std-urutan-pecahan",
     label: "Urutan Pecahan, Desimal & Persen",
     generate: () => {
@@ -876,6 +915,46 @@ const HOTS_TEMPLATES: PdpTemplate[] = [
         explanation: askSum
           ? `Jumlahkan kedua persamaan: $${a + b}(x + y) = ${m + n} \\implies x + y = ${ans}$.`
           : `Kurangkan kedua persamaan: $${a - b}(x - y) = ${m - n} \\implies x - y = ${ans}$.`,
+      };
+    },
+  },
+  {
+    id: "pd-hots-pecahan-persen-empat-suku",
+    label: "4 Suku Campuran Pecahan & Persen",
+    generate: () => {
+      const c = pick([
+        { a: 13, b: 6, pct: 60, c: 14, d: 12, e: 4, f: 5 },
+        { a: 11, b: 4, pct: 25, c: 7, d: 8, e: 3, f: 8 },
+        { a: 17, b: 10, pct: 40, c: 9, d: 10, e: 4, f: 5 },
+        { a: 7, b: 5, pct: 50, c: 9, d: 10, e: 3, f: 5 },
+        { a: 15, b: 8, pct: 75, c: 5, d: 4, e: 5, f: 8 },
+        { a: 9, b: 4, pct: 80, c: 6, d: 5, e: 3, f: 4 },
+        { a: 13, b: 5, pct: 20, c: 7, d: 10, e: 9, f: 10 },
+      ]);
+      const t1 = normFrac(c.a, c.b);
+      const t2 = normFrac(c.pct, 100);
+      const t3 = normFrac(c.c, c.d);
+      const t4 = normFrac(c.e, c.f);
+      const ans = fAdd(fSub(fAdd(t1, t2), t3), t4);
+      const { options, correctKey } = buildDistinctFracOptions(
+        ans,
+        [
+          fAdd(ans, normFrac(1, 5)),
+          fSub(ans, normFrac(1, 5)),
+          fAdd(ans, normFrac(1, 4)),
+          fSub(ans, normFrac(1, 4)),
+          fAdd(ans, normFrac(1, 2)),
+          fSub(ans, normFrac(1, 2)),
+        ],
+        true
+      );
+      return {
+        templateId: "pd-hots-pecahan-persen-empat-suku",
+        topicLabel: "Hitung Cepat · Pecahan & Persen",
+        prompt: `Hasil dari $\\frac{${c.a}}{${c.b}} + ${c.pct}\\% - \\frac{${c.c}}{${c.d}} + \\frac{${c.e}}{${c.f}} = \\dots$`,
+        options,
+        correctKey,
+        explanation: `Ubah $${c.pct}\\% = ${fmtFracLatex(t2).replace(/\$/g, "")}$ lalu sederhanakan $\\frac{${c.c}}{${c.d}} = ${fmtFracLatex(t3).replace(/\$/g, "")}$. Gabungkan suku berpenyebut sama / KPK: hasil akhir = ${fmtFracLatex(ans, true)}.`,
       };
     },
   },
